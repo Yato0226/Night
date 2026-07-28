@@ -4,6 +4,8 @@ import com.fasterxml.jackson.annotation.JsonProperty
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.loadExtractor
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 data class NMResponse(
     val results: List<NMResult>?,
@@ -53,6 +55,21 @@ class NetMirror : MainAPI() {
     companion object {
         private const val API_BASE = "https://api2.imdb3.shop/api"
         private const val SEARCH_API = "https://api2.imdb4.shop/api"
+        private const val HMAC_SECRET = "net###@@sss"
+    }
+
+    private fun hmacSha256(data: String): String {
+        val mac = Mac.getInstance("HmacSHA256")
+        val keySpec = SecretKeySpec(HMAC_SECRET.toByteArray(Charsets.UTF_8), "HmacSHA256")
+        mac.init(keySpec)
+        return mac.doFinal(data.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+    }
+
+    private fun base64UrlEncode(input: String): String {
+        return android.util.Base64.encodeToString(
+            input.toByteArray(Charsets.UTF_8),
+            android.util.Base64.NO_WRAP
+        )
     }
 
     private suspend fun apiGet(url: String): NMResponse? {
@@ -179,11 +196,14 @@ class NetMirror : MainAPI() {
         val result = response.results?.firstOrNull() ?: return false
 
         val subjectid = result.subjectid ?: return false
-        val title = result.title?.trim() ?: ""
+        val rawTitle = result.title?.trim() ?: ""
+        val title = rawTitle.split("[").firstOrNull()?.trim() ?: rawTitle
         val dp = result.dp ?: ""
-        val na = android.util.Base64.encodeToString(title.toByteArray(), android.util.Base64.NO_WRAP)
 
         val ts = System.currentTimeMillis() / 1000
+        val sig = hmacSha256(ts.toString())
+        val na = java.net.URLEncoder.encode(base64UrlEncode(title), "UTF-8")
+
         val servers = listOf(
             "https://speed.watch22.shop",
             "https://play.watch22.shop",
@@ -201,7 +221,7 @@ class NetMirror : MainAPI() {
 
         for (server in servers) {
             try {
-                val iframeUrl = "$server/play/watchbox.php?id=$subjectid&se=$se&ep=$ep&dp=$dp&na=$na&ts=$ts"
+                val iframeUrl = "$server/play/watchbox.php?id=$subjectid&se=$se&ep=$ep&dp=${java.net.URLEncoder.encode(dp, "UTF-8")}&na=$na&ts=$ts&sig=$sig&exten=true"
                 loadExtractor(iframeUrl, mainUrl, subtitleCallback, callback)
             } catch (_: Exception) {}
         }
