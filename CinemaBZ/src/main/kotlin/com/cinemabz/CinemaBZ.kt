@@ -269,8 +269,18 @@ class CinemaBZ : MainAPI() {
                 )
             }
 
-            val seedResp = app.get("$SPEEDRACE_BASE/seed", params = mapOf("mediaId" to tmdbId.toString()))
-                .parsedSafe<SeedResponse>() ?: return null.also { Log.w("CinemaBZ", "getSpeedraceStream: seed response null") }
+            val seedHeaders = mapOf(
+                "Referer" to mainUrl,
+                "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+            )
+            val seedRespRaw = app.get("$SPEEDRACE_BASE/seed",
+                params = mapOf("mediaId" to tmdbId.toString()),
+                headers = seedHeaders
+            )
+            val seedText = seedRespRaw.text
+            Log.i("CinemaBZ", "Seed raw response: $seedText")
+            val seedResp = try { JSONObject(seedText).let { SeedResponse(it.optString("seed"), it.optLong("ttlMs")) } } catch (_: Exception) { null }
+                ?: return null.also { Log.w("CinemaBZ", "getSpeedraceStream: seed response null, raw=$seedText") }
             val seed = seedResp.seed ?: return null.also { Log.w("CinemaBZ", "getSpeedraceStream: seed field null") }
             Log.i("CinemaBZ", "getSpeedraceStream: seed=$seed, title=$title, tmdbId=$tmdbId")
 
@@ -286,7 +296,7 @@ class CinemaBZ : MainAPI() {
             if (isTv && season != null) params["seasonId"] = season.toString()
             if (isTv && episode != null) params["episodeId"] = episode.toString()
 
-            val encrypted = app.get("$SPEEDRACE_BASE/cdn/sources-with-title", params = params).text
+            val encrypted = app.get("$SPEEDRACE_BASE/cdn/sources-with-title", params = params, headers = seedHeaders).text
             Log.i("CinemaBZ", "Got encrypted response: ${encrypted.take(50)}... (len=${encrypted.length})")
             val jsonStr = speedraceDecrypt(encrypted, seed, tmdbId) ?: return null.also { Log.w("CinemaBZ", "getSpeedraceStream: decryption returned null") }
             val json = JSONObject(jsonStr)
