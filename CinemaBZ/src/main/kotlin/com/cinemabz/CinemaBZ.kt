@@ -98,7 +98,7 @@ class CinemaBZ : MainAPI() {
         private fun splitmix32(x: Int, tag: String = ""): Int {
             var v = x
             v = v xor (v ushr 16); val s1 = v
-            v = v * 0x85EBCA2B.toInt(); val s2 = v
+            v = v * 0x85EBCA6B.toInt(); val s2 = v
             v = v xor (v ushr 13); val s3 = v
             v = v * 0xC2B2AE35.toInt(); val s4 = v
             v = v xor (v ushr 16); val s5 = v
