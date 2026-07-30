@@ -77,6 +77,7 @@ class CinemaBZ : MainAPI() {
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
 
     companion object {
+        private const val DBG = true // debug logging on/off
         private val TMDB_API_KEYS = listOf(
             "ba3609ae60802e763dab999238caf96c",
             "f0d3b7ff352587cb2f778b691fa986f4",
@@ -94,13 +95,14 @@ class CinemaBZ : MainAPI() {
             return TMDB_API_KEYS[(++tmdbKeyIndex) % TMDB_API_KEYS.size]
         }
 
-        private fun splitmix32(x: Int): Int {
+        private fun splitmix32(x: Int, tag: String = ""): Int {
             var v = x
-            v = v xor (v ushr 16)
-            v = v * 0x85EBCA2B.toInt()
-            v = v xor (v ushr 13)
-            v = v * 0xC2B2AE35.toInt()
-            v = v xor (v ushr 16)
+            v = v xor (v ushr 16); val s1 = v
+            v = v * 0x85EBCA2B.toInt(); val s2 = v
+            v = v xor (v ushr 13); val s3 = v
+            v = v * 0xC2B2AE35.toInt(); val s4 = v
+            v = v xor (v ushr 16); val s5 = v
+            if (DBG) Log.i("CinemaBZ", "SM32[$tag] in=$x  s1=$s1  s2=$s2  s3=$s3  s4=$s4  s5=$s5  out=$v")
             return v
         }
 
@@ -115,24 +117,34 @@ class CinemaBZ : MainAPI() {
             for (c in s) {
                 h = (h xor c.code) * 16777619
             }
-            return splitmix32(h)
+            if (DBG) Log.i("CinemaBZ", "FNV1A seed=$s  h_pre=$h")
+            val out = splitmix32(h, "fnv1a")
+            if (DBG) Log.i("CinemaBZ", "FNV1A out=$out")
+            return out
         }
 
         private fun buildMixer(seed: String, mediaId: Int): Triple<IntArray, Int, Set<Int>> {
-            val a0 = splitmix32(
-                fnv1a(seed) xor splitmix32(mediaId xor 0x9E3779B9.toInt())
-            )
+            val fnh = fnv1a(seed)
+            val smId = splitmix32(mediaId xor 0x9E3779B9.toInt(), "smId")
+            val a0 = splitmix32(fnh xor smId, "a0")
+            if (DBG) Log.i("CinemaBZ", "BMIX fnv1a=$fnh  smId=$smId  a0=$a0")
             val s = IntArray(61)
             val setSlots = mutableSetOf<Int>()
             var a = a0
             for (e in 0 until 8) {
                 val t = ((a.toLong() and 0xFFFFFFFFL) % 61L).toInt()
-                a = rotl(a + 0x9E3779B9.toInt(), 7 + (7 and e))
-                s[t] = a xor splitmix32(a)
+                val aBefore = a
+                val aRotl = rotl(a + 0x9E3779B9.toInt(), 7 + (7 and e))
+                a = aRotl
+                val slotVal = a xor splitmix32(a, "s[$e]")
+                s[t] = slotVal
                 setSlots.add(t)
-                a = splitmix32(a + t)
+                val aNext = splitmix32(a + t, "a_next[$e]")
+                a = aNext
+                if (DBG) Log.i("CinemaBZ", "BMIX[$e] t=$t  a_before=$aBefore  a_afterRotl=$aRotl  slotVal=$slotVal  a_next=$aNext")
             }
-            val acc = splitmix32(0xA5A5A5A5.toInt() xor a)
+            val acc = splitmix32(0xA5A5A5A5.toInt() xor a, "acc")
+            if (DBG) Log.i("CinemaBZ", "BMIX acc=$acc  setSlots=$setSlots")
             return Triple(s, acc, setSlots)
         }
 
@@ -154,9 +166,13 @@ class CinemaBZ : MainAPI() {
                 val aVal = lVal xor mix
                 var d = ((curAcc xor aVal) or (curAcc and aVal and i))
                 d = rotl(d + curAcc, 31 and n) xor rotl(curAcc, 31 and (n * 7))
-                curAcc = splitmix32(d + 0x9E3779B9.toInt())
+                val dBefore = d
+                curAcc = splitmix32(d + 0x9E3779B9.toInt(), "ks[$counter]")
                 state[n] = curAcc
                 slotSet.add(n)
+                if (counter < 3 && DBG) {
+                    Log.i("CinemaBZ", "KS[$counter] n=$n exists=$exists lVal=$lVal mix=$mix aVal=$aVal d=$dBefore curAcc=$curAcc")
+                }
                 out[pos++] = (curAcc and 0xFF).toByte()
                 if (pos >= length) break
                 out[pos++] = ((curAcc ushr 8) and 0xFF).toByte()
@@ -165,6 +181,10 @@ class CinemaBZ : MainAPI() {
                 if (pos >= length) break
                 out[pos++] = ((curAcc ushr 24) and 0xFF).toByte()
                 counter++
+            }
+            if (DBG) {
+                val first16 = out.take(16).joinToString(" ") { String.format("%02X", it) }
+                Log.i("CinemaBZ", "KS first16: $first16")
             }
             return out
         }

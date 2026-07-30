@@ -28,14 +28,29 @@ def mask32(x):
     return x & 0xFFFFFFFF
 
 
-def splitmix32(x):
-    x = mask32(x)
-    x ^= x >> 16
-    x = mask32(x * 2246822507)
-    x ^= x >> 13
-    x = mask32(x * 3266489909)
-    x ^= x >> 16
-    return mask32(x)
+def toSigned(x):
+    return x if x < 0x80000000 else x - 0x100000000
+
+
+def splitmix32(x, tag=""):
+    orig = x & 0xFFFFFFFF
+    v = mask32(x)
+    v = v ^ (v >> 16)
+    s1 = v
+    v = mask32(v * 2246822507)
+    s2 = v
+    v = v ^ (v >> 13)
+    s3 = v
+    v = mask32(v * 3266489909)
+    s4 = v
+    v = v ^ (v >> 16)
+    s5 = v
+    if tag:
+        # Print Kotlin-signed representation for comparison
+        print(
+            f"SM32[{tag}] in={toSigned(orig)}  s1={toSigned(s1)}  s2={toSigned(s2)}  s3={toSigned(s3)}  s4={toSigned(s4)}  s5={toSigned(s5)}  out={toSigned(v)}"
+        )
+    return v
 
 
 def rotl(x, n):
@@ -50,18 +65,35 @@ def fnv1a(s):
     h = 2166136261
     for c in s:
         h = mask32(mask32(h ^ ord(c)) * 16777619)
-    return splitmix32(h)
+    h_pre = h
+    out = splitmix32(h, "fnv1a")
+    print(f"FNV1A seed={s}  h_pre={toSigned(h_pre)}  out={toSigned(out)}")
+    return out
 
 
 def build_mixer(seed, media_id):
-    a = splitmix32(fnv1a(seed) ^ splitmix32(mask32(int(media_id) ^ GOLDEN)))
+    fnh = fnv1a(seed)
+    smId = splitmix32(mask32(int(media_id) ^ GOLDEN), "smId")
+    a0 = splitmix32(fnh ^ smId, "a0")
+    print(f"BMIX fnv1a={toSigned(fnh)}  smId={toSigned(smId)}  a0={toSigned(a0)}")
+
     s = [None] * 61
+    a = a0
     for e in range(8):
         t = a % 61
-        a = rotl(mask32(a + GOLDEN), 7 + (7 & e))
-        s[t] = mask32(a ^ splitmix32(a))
-        a = splitmix32(mask32(a + t))
-    acc = splitmix32(mask32(2779096485 ^ a))
+        a_before = a
+        a_rotl = rotl(mask32(a + GOLDEN), 7 + (7 & e))
+        a = a_rotl
+        slot_val = mask32(a ^ splitmix32(a, f"s[{e}]"))
+        s[t] = slot_val
+        a = splitmix32(mask32(a + t), f"a_next[{e}]")
+        print(
+            f"BMIX[{e}] t={t}  a_before={toSigned(a_before)}  a_afterRotl={toSigned(a_rotl)}  slotVal={toSigned(slot_val)}  a_next={toSigned(a)}"
+        )
+
+    acc = splitmix32(mask32(2779096485 ^ a), "acc")
+    slot_set = {i for i, v in enumerate(s) if v is not None}
+    print(f"BMIX acc={toSigned(acc)}  setSlots={sorted(slot_set)}")
     return s, acc
 
 
@@ -74,21 +106,26 @@ def generate_keystream(mixer, acc, length):
 
     while len(out) < length:
         n = cur_acc % 61
-        i = -1 if n in slot_set else 0
+        exists = n in slot_set
+        i = -1 if exists else 0
         l_val = state[n] if state[n] is not None else 0
 
         mix = mask32(GOLDEN * (counter + 1))
         a_val = mask32(l_val ^ mix)
-        d_val = mask32(mask32(cur_acc ^ a_val) | mask32(cur_acc & a_val & i))
-
-        d_val = mask32(
-            rotl(mask32(d_val + cur_acc), 31 & n) ^ rotl(cur_acc, 31 & mask32(n * 7))
+        d = mask32(mask32(cur_acc ^ a_val) | mask32(cur_acc & a_val & i))
+        d = mask32(
+            rotl(mask32(d + cur_acc), 31 & n) ^ rotl(cur_acc, 31 & mask32(n * 7))
         )
-
-        cur_acc = splitmix32(mask32(d_val + GOLDEN))
+        d_before = d
+        cur_acc = splitmix32(mask32(d + GOLDEN), f"ks[{counter}]")
 
         state[n] = cur_acc
         slot_set.add(n)
+
+        if counter < 3:
+            print(
+                f"KS[{counter}] n={n} exists={exists} lVal={toSigned(l_val)} mix={toSigned(mix)} aVal={toSigned(a_val)} d={toSigned(d_before)} curAcc={toSigned(cur_acc)}"
+            )
 
         out.append(cur_acc & 0xFF)
         if len(out) >= length:
@@ -103,6 +140,8 @@ def generate_keystream(mixer, acc, length):
 
         counter += 1
 
+    first16 = " ".join(f"{b:02X}" for b in out[:16])
+    print(f"KS first16: {first16}")
     return bytes(out[:length])
 
 
@@ -116,7 +155,7 @@ def decrypt(encrypted_b64, seed, media_id):
     mixer, acc = build_mixer(seed, media_id)
 
     print(f"Mixer slots set: {sum(1 for v in mixer if v is not None)}")
-    print(f"Acc: {acc}")
+    print(f"Acc: {toSigned(acc)}")
 
     keystream = generate_keystream(mixer, acc, len(data))
     decrypted = bytes(a ^ b for a, b in zip(data, keystream))
@@ -149,7 +188,7 @@ if __name__ == "__main__":
     seed = "59513903.dUA10xDdJ2yNhJtsgBZ2su"
     media_id = "111819"
 
-    result = decrypt(encrypted, seed, media_id)
+    result = decrypt(encrypted, seed, int(media_id))
     print("SUCCESS! Decrypted JSON:")
     parsed = json.loads(result)
     print(json.dumps(parsed, indent=2))
