@@ -237,12 +237,24 @@ class CinemaBZ : MainAPI() {
 
         for (server in listOf("tcloud", "ipcloud")) {
             try {
-                val resp = app.get("$mainUrl/api/$server/$path", headers = headers, referer = mainUrl)
-                val data = resp.parsedSafe<CinemaStreamResponse>() ?: continue
-                val url = data.stream?.url ?: continue
-                val decrypted = xorDecrypt(url)
+                val url = "$mainUrl/api/$server/$path"
+                Log.i("CinemaBZ", "HMAC request: $url")
+                val resp = app.get(url, headers = headers, referer = mainUrl)
+                val rawText = resp.text
+                Log.i("CinemaBZ", "HMAC response (${server}): ${rawText.take(200)}")
+                val data = try { JSONObject(rawText).let { CinemaStreamResponse(CinemaStreamUrl(it.optJSONObject("stream")?.optString("url"))) } } catch (_: Exception) { null }
+                if (data == null || data.stream?.url == null) {
+                    Log.w("CinemaBZ", "HMAC $server: failed to parse response")
+                    continue
+                }
+                val streamUrl = data.stream.url
+                Log.i("CinemaBZ", "HMAC $server: encrypted url=${streamUrl.take(80)}")
+                val decrypted = xorDecrypt(streamUrl)
+                Log.i("CinemaBZ", "HMAC $server: decrypted=${decrypted.take(80)}")
                 if (decrypted.isNotEmpty()) return decrypted
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                Log.w("CinemaBZ", "HMAC $server exception: ${e.message}")
+            }
         }
         return null
     }
