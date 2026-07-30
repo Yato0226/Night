@@ -77,7 +77,7 @@ class CinemaBZ : MainAPI() {
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
 
     companion object {
-        private const val DBG = true // debug logging on/off
+        private const val DBG = false // debug logging on/off
         private val TMDB_API_KEYS = listOf(
             "ba3609ae60802e763dab999238caf96c",
             "f0d3b7ff352587cb2f778b691fa986f4",
@@ -497,7 +497,11 @@ class CinemaBZ : MainAPI() {
             if (streamUrl != null) {
                 callback.invoke(
                     newExtractorLink(name, name, streamUrl, ExtractorLinkType.M3U8) {
-                        this.referer = mainUrl
+                        this.referer = "https://player.videasy.to/"
+                        this.headers = mapOf(
+                            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                            "Origin" to "https://player.videasy.to"
+                        )
                     }
                 )
             } else {
