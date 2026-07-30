@@ -1,5 +1,6 @@
 package com.cinemabz
 
+import android.util.Log
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.ExtractorLink
@@ -171,15 +172,25 @@ class CinemaBZ : MainAPI() {
         private fun speedraceDecrypt(encrypted: String, seed: String, mediaId: Int): String? {
             return try {
                 val data = android.util.Base64.decode(encrypted, android.util.Base64.URL_SAFE)
+                Log.i("CinemaBZ", "Decrypting ${data.size} bytes, seed=$seed, mediaId=$mediaId")
                 val (mixer, acc, setSlots) = buildMixer(seed, mediaId)
+                Log.i("CinemaBZ", "buildMixer: acc=$acc, slots=${setSlots.size}")
                 val keystream = generateKeystream(mixer, setSlots, acc, data.size)
                 val decrypted = ByteArray(data.size) { (data[it].toInt() xor keystream[it].toInt()).toByte() }
                 val magic = byteArrayOf(109, 118, 109, 49) // "mv19"
                 for (i in magic.indices) {
-                    if (decrypted[i] != magic[i]) return null
+                    if (decrypted[i] != magic[i]) {
+                        Log.w("CinemaBZ", "Bad magic byte $i: expected ${magic[i]}, got ${decrypted[i]}")
+                        return null
+                    }
                 }
-                String(decrypted.copyOfRange(magic.size, decrypted.size), Charsets.UTF_8)
-            } catch (_: Exception) { null }
+                val result = String(decrypted.copyOfRange(magic.size, decrypted.size), Charsets.UTF_8)
+                Log.i("CinemaBZ", "Decrypted OK: ${result.take(80)}...")
+                return result
+            } catch (e: Exception) {
+                Log.w("CinemaBZ", "speedraceDecrypt exception: ${e.message}")
+                null
+            }
         }
     }
 
@@ -241,26 +252,27 @@ class CinemaBZ : MainAPI() {
     ): String? {
         return try {
             val (title, year, imdbId) = if (isTv) {
-                val tv = tmdbGet<TMDBTV>("/tv/$tmdbId") ?: return null
+                val tv = tmdbGet<TMDBTV>("/tv/$tmdbId") ?: return null.also { Log.w("CinemaBZ", "getSpeedraceStream: failed to get TV data for $tmdbId") }
                 val ext = tmdbGet<TMDBExternalIds>("/tv/$tmdbId/external_ids")
                 Triple(
-                    tv.name?.trim() ?: return null,
+                    tv.name?.trim() ?: return null.also { Log.w("CinemaBZ", "getSpeedraceStream: TV name is null") },
                     tv.firstAirDate?.take(4)?.toIntOrNull(),
                     ext?.imdbId
                 )
             } else {
-                val movie = tmdbGet<TMDBMovie>("/movie/$tmdbId") ?: return null
+                val movie = tmdbGet<TMDBMovie>("/movie/$tmdbId") ?: return null.also { Log.w("CinemaBZ", "getSpeedraceStream: failed to get movie data for $tmdbId") }
                 val ext = tmdbGet<TMDBExternalIds>("/movie/$tmdbId/external_ids")
                 Triple(
-                    movie.title?.trim() ?: return null,
+                    movie.title?.trim() ?: return null.also { Log.w("CinemaBZ", "getSpeedraceStream: movie title is null") },
                     movie.releaseDate?.take(4)?.toIntOrNull(),
                     ext?.imdbId
                 )
             }
 
             val seedResp = app.get("$SPEEDRACE_BASE/seed", params = mapOf("mediaId" to tmdbId.toString()))
-                .parsedSafe<SeedResponse>() ?: return null
-            val seed = seedResp.seed ?: return null
+                .parsedSafe<SeedResponse>() ?: return null.also { Log.w("CinemaBZ", "getSpeedraceStream: seed response null") }
+            val seed = seedResp.seed ?: return null.also { Log.w("CinemaBZ", "getSpeedraceStream: seed field null") }
+            Log.i("CinemaBZ", "getSpeedraceStream: seed=$seed, title=$title, tmdbId=$tmdbId")
 
             val params = mutableMapOf(
                 "title" to title,
@@ -275,16 +287,21 @@ class CinemaBZ : MainAPI() {
             if (isTv && episode != null) params["episodeId"] = episode.toString()
 
             val encrypted = app.get("$SPEEDRACE_BASE/cdn/sources-with-title", params = params).text
-            val jsonStr = speedraceDecrypt(encrypted, seed, tmdbId) ?: return null
+            Log.i("CinemaBZ", "Got encrypted response: ${encrypted.take(50)}... (len=${encrypted.length})")
+            val jsonStr = speedraceDecrypt(encrypted, seed, tmdbId) ?: return null.also { Log.w("CinemaBZ", "getSpeedraceStream: decryption returned null") }
             val json = JSONObject(jsonStr)
-            val sources = json.optJSONArray("sources") ?: return null
+            val sources = json.optJSONArray("sources") ?: return null.also { Log.w("CinemaBZ", "getSpeedraceStream: no sources in JSON") }
             for (i in 0 until sources.length()) {
                 val source = sources.optJSONObject(i) ?: continue
                 val url = source.optString("url", "")
                 if (url.isNotEmpty()) return url
             }
+            Log.w("CinemaBZ", "getSpeedraceStream: no non-empty URLs in sources")
             null
-        } catch (_: Exception) { null }
+        } catch (e: Exception) {
+            Log.w("CinemaBZ", "getSpeedraceStream exception: ${e.message}")
+            null
+        }
     }
 
     private fun resultToSearchResponse(result: TMDBResult): SearchResponse? {
@@ -447,7 +464,11 @@ class CinemaBZ : MainAPI() {
                         append(if (isTv) "tv/$tmdbId/$season/$episode" else "movie/$tmdbId")
                         if (server == "vidup.to") append("?autoPlay=true")
                     }
-                    if (loadExtractor(embedUrl, mainUrl, subtitleCallback, callback)) break
+                    try {
+                        if (loadExtractor(embedUrl, mainUrl, subtitleCallback, callback)) break
+                    } catch (e: Exception) {
+                        Log.w("CinemaBZ", "Embed fallback $server failed: ${e.message}")
+                    }
                 }
             }
         }
