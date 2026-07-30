@@ -281,12 +281,15 @@ class CinemaBZ : MainAPI() {
                 }
             )
         } else {
-            val embedUrl = if (isTv) {
-                "https://player.videasy.net/tv/$tmdbId/$season/$episode"
-            } else {
-                "https://player.videasy.net/movie/$tmdbId"
+            val embedServers = listOf("player.videasy.net", "vidup.to", "vidnest.fun")
+            for (server in embedServers) {
+                val embedUrl = buildString {
+                    append("https://$server/")
+                    append(if (isTv) "tv/$tmdbId/$season/$episode" else "movie/$tmdbId")
+                    if (server == "vidup.to") append("?autoPlay=true")
+                }
+                if (loadExtractor(embedUrl, mainUrl, subtitleCallback, callback)) break
             }
-            loadExtractor(embedUrl, mainUrl, subtitleCallback, callback)
         }
 
         runCatching {
