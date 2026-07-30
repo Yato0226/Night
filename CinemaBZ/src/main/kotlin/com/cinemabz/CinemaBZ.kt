@@ -282,7 +282,9 @@ class CinemaBZ : MainAPI() {
             }
 
             val seedHeaders = mapOf(
-                "Referer" to mainUrl,
+                "Accept" to "application/json, text/plain, */*",
+                "Origin" to "https://player.videasy.to",
+                "Referer" to "https://player.videasy.to/",
                 "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
             )
             val seedRespRaw = app.get("$SPEEDRACE_BASE/seed",
