@@ -6,7 +6,7 @@ CloudStream3 plugin repository.
 
 | Plugin | Description | Status |
 |--------|-------------|--------|
-| CinemaBZ | Movies & TV shows from [cinema.bz](https://cinema.bz) | ✅ Active |
+| CinemaBZ | Movies & TV shows from [cinema.army](https://cinema.army) | ✅ Active |
 
 ## Installation
 

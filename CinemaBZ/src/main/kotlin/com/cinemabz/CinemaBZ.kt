@@ -70,7 +70,7 @@ data class SeedResponse(
 )
 
 class CinemaBZ : MainAPI() {
-    override var mainUrl = "https://cinema.bz"
+    override var mainUrl = "https://cinema.army"
     override var name = "CinemaBZ"
     override var lang = "en"
     override val hasMainPage = true
@@ -525,7 +525,7 @@ class CinemaBZ : MainAPI() {
             val subPath = if (isTv) "tv/$tmdbId/$season/$episode" else "movie/$tmdbId"
             for (ext in listOf(".vtt", ".srt")) {
                 try {
-                    val subUrl = "https://subs.1shows.app/data/subs/$subPath$ext"
+                    val subUrl = "https://rezesubs.com/data/subs/$subPath$ext"
                     val resp = app.get(subUrl, referer = mainUrl)
                     if (resp.isSuccessful) {
                         subtitleCallback.invoke(newSubtitleFile("English", subUrl))
