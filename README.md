@@ -7,6 +7,7 @@ CloudStream3 plugin repository.
 | Plugin | Description | Status |
 |--------|-------------|--------|
 | CinemaBZ | Movies & TV shows from [cinema.army](https://cinema.army) | ✅ Active |
+| AnimePahe | Anime from [animepahe.pw](https://animepahe.pw) | ✅ Active |
 
 ## Installation
 
