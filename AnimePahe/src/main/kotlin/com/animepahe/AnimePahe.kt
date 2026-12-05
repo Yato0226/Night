@@ -2,6 +2,8 @@ package com.animepahe
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.fasterxml.jackson.databind.ObjectMapper
@@ -42,6 +44,7 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
     // because Cloudflare binds it to the browser's TLS/HTTP2 fingerprint, so all
     // animepahe.pw traffic stays inside this WebView's same-origin JS context.
     private var webView: WebView? = null
+    private var webHolder: FrameLayout? = null
     private val sessionLock = Mutex()
 
     private fun isChallenge(body: String): Boolean {
@@ -67,12 +70,28 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
         try {
             // Plugin tests load plugins with a plain Context, no Activity. CloudStream's
             // own WebViewResolver also builds a detached WebView from getContext().
-            val ctx = plugin?.activity?.applicationContext ?: context
+            val act = plugin?.activity
+            val ctx = act?.applicationContext ?: context
             val wv = WebView(ctx)
             wv.settings.javaScriptEnabled = true
             wv.settings.domStorageEnabled = true
             // Cloudflare expects the device's default WebView UA; a custom one breaks the solve.
             wv.webViewClient = WebViewClient()
+            if (act != null) {
+                // Turnstile needs a laid-out view to finish; 1x1 alpha-0 keeps it invisible.
+                try {
+                    val holder = FrameLayout(ctx)
+                    holder.alpha = 0f
+                    holder.addView(wv, FrameLayout.LayoutParams(1, 1))
+                    webHolder = holder
+                    act.addContentView(holder, FrameLayout.LayoutParams(1, 1))
+                    Log.i("AnimePahe", "WebView attached invisibly for CF solve")
+                } catch (e: Throwable) {
+                    Log.i("AnimePahe", "WebView attach failed: ${e.message}")
+                }
+            } else {
+                Log.i("AnimePahe", "No Activity; WebView detached for CF solve")
+            }
             wv.loadUrl(mainUrl)
             webView = wv
             wv
@@ -85,17 +104,21 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
         webView?.let { wv ->
             runCatching {
                 wv.stopLoading()
+                (webHolder?.parent as? ViewGroup)?.removeView(webHolder)
                 wv.destroy()
             }
         }
         webView = null
+        webHolder = null
     }
 
     private suspend fun waitClear(wv: WebView, timeoutMs: Long): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
+        var lastState = ""
         while (System.currentTimeMillis() < deadline) {
             val state = eval(wv, "JSON.stringify({t:document.title,b:(document.body&&document.body.innerText)||''})")
             if (state != null) {
+                lastState = state
                 try {
                     val o = JSONObject(state)
                     val title = o.optString("t")
@@ -106,6 +129,7 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
             }
             delay(400)
         }
+        Log.i("AnimePahe", "waitClear timeout last=${lastState.take(160)}")
         return false
     }
 
