@@ -164,11 +164,12 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
 
     private suspend fun xhr(wv: WebView, path: String): String? {
         val key = "apRes" + System.nanoTime().toString(36)
+        val jsPath = JSONObject.quote(path)
         val js = """
             (function(){
               window.$key=null;
               var x=new XMLHttpRequest();
-              x.open('GET', ${JSONObject().put("p", path)}, true);
+              x.open('GET', $jsPath, true);
               x.setRequestHeader('X-Requested-With','XMLHttpRequest');
               x.timeout=15000;
               x.onload=function(){window.$key={s:x.status,b:x.responseText}};
