@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.fasterxml.jackson.databind.ObjectMapper
@@ -78,13 +79,13 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
             // Cloudflare expects the device's default WebView UA; a custom one breaks the solve.
             wv.webViewClient = WebViewClient()
             if (act != null) {
-                // Turnstile needs a laid-out view to finish; 1x1 alpha-0 keeps it invisible.
+                // Turnstile wants a rendered widget (~300x65); alpha 0 keeps it invisible.
                 try {
                     val holder = FrameLayout(ctx)
                     holder.alpha = 0f
-                    holder.addView(wv, FrameLayout.LayoutParams(1, 1))
+                    holder.addView(wv, FrameLayout.LayoutParams(300, 65))
                     webHolder = holder
-                    act.addContentView(holder, FrameLayout.LayoutParams(1, 1))
+                    act.addContentView(holder, FrameLayout.LayoutParams(300, 65))
                     Log.i("AnimePahe", "WebView attached invisibly for CF solve")
                 } catch (e: Throwable) {
                     Log.i("AnimePahe", "WebView attach failed: ${e.message}")
@@ -112,6 +113,10 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
         webHolder = null
     }
 
+    private fun hasCfClearance(): Boolean = runCatching {
+        CookieManager.getInstance().getCookie(mainUrl)?.contains("cf_clearance=") == true
+    }.getOrDefault(false)
+
     private suspend fun waitClear(wv: WebView, timeoutMs: Long): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         var lastState = ""
@@ -123,13 +128,16 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
                     val o = JSONObject(state)
                     val title = o.optString("t")
                     val body = o.optString("b")
-                    if (body.isNotBlank() && !isChallenge(title) && !isChallenge(body)) return true
+                    if (body.isNotBlank() && !isChallenge(title) && !isChallenge(body)) {
+                        Log.i("AnimePahe", "CF cleared, cookie=${hasCfClearance()}")
+                        return true
+                    }
                 } catch (_: Exception) {
                 }
             }
             delay(400)
         }
-        Log.i("AnimePahe", "waitClear timeout last=${lastState.take(160)}")
+        Log.i("AnimePahe", "waitClear timeout cookie=${hasCfClearance()} last=${lastState.take(160)}")
         return false
     }
 

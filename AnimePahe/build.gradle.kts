@@ -1,7 +1,7 @@
-version = 6
+version = 7
 
 cloudstream {
-    description = "AnimePahe - Stream Anime v6"
+    description = "AnimePahe - Stream Anime v7"
     authors = listOf("Yato0226")
     status = 1
     tvTypes = listOf("Anime")
