@@ -2,11 +2,13 @@ package com.animepahe
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.registerKotlinModule
 import com.lagradost.api.Log
@@ -150,6 +152,8 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
                     val title = o.optString("t")
                     val body = o.optString("b")
                     if (body.isNotBlank() && !isChallenge(title) && !isChallenge(body)) {
+                        // WebView consumes touches even at alpha 0; stop intercepting once CF is done.
+                        webHolder?.visibility = View.INVISIBLE
                         Log.i("AnimePahe", "CF cleared, cookie=${hasCfClearance()}")
                         return true
                     }
@@ -233,7 +237,7 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
     override suspend fun search(query: String): List<SearchResponse> {
         val body = cfGet("/api?m=search&q=${URLEncoder.encode(query, "UTF-8")}") ?: return emptyList()
         val parsed = try {
-            ObjectMapper().registerKotlinModule().readValue(body, AnimePaheSearchResponse::class.java)
+            ObjectMapper().registerKotlinModule().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false).readValue(body, AnimePaheSearchResponse::class.java)
         } catch (e: Exception) {
             Log.i("AnimePahe", "Parse failed for search: ${e.message} body=${body.take(200)}")
             null
@@ -265,7 +269,7 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
         do {
             val body = cfGet("/api?m=release&id=$session&sort=episode_asc&page=$page") ?: break
             val parsed = try {
-                ObjectMapper().registerKotlinModule().readValue(body, AnimePaheReleaseResponse::class.java)
+                ObjectMapper().registerKotlinModule().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false).readValue(body, AnimePaheReleaseResponse::class.java)
             } catch (_: Exception) {
                 null
             } ?: break
