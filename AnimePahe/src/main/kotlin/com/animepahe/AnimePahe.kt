@@ -2,32 +2,33 @@ package com.animepahe
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.webkit.CookieManager
+import android.view.ViewGroup
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.registerKotlinModule
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.network.WebViewResolver
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
-import com.lagradost.cloudstream3.utils.newExtractorLink
 import com.lagradost.cloudstream3.utils.loadExtractor
-import kotlinx.coroutines.CompletableDeferred
+import com.lagradost.cloudstream3.utils.newExtractorLink
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlin.coroutines.suspendCoroutine
-import kotlin.coroutines.resume
-import okhttp3.Interceptor
-import com.lagradost.nicehttp.NiceResponse
-import okhttp3.Response
+import org.json.JSONObject
 import org.jsoup.Jsoup
-import java.util.concurrent.ConcurrentHashMap
+import java.net.URLEncoder
+import kotlin.coroutines.resume
 
 data class AnimePaheSearchResponse(val total: Int? = null, val per_page: Int? = null, val current_page: Int? = null, val last_page: Int? = null, val data: List<AnimePaheAnime>? = null)
 data class AnimePaheAnime(val id: Int? = null, val title: String? = null, val type: String? = null, val episodes: Int? = null, val status: String? = null, val season: String? = null, val year: Int? = null, val score: Double? = null, val poster: String? = null, val session: String? = null)
 data class AnimePaheReleaseResponse(val total: Int? = null, val per_page: Int? = null, val current_page: Int? = null, val last_page: Int? = null, val data: List<AnimePaheEpisode>? = null)
-data class AnimePaheEpisode(val id: Int? = null, val anime_id: Int? = null, val episode: Int? = null, val episode2: Int? = null, val edition: String? = null, val title: String? = null, val snapshot: String? = null, val disc: String? = null, val audio: String? = null, val duration: Int? = null, val session: String? = null, val filler: Int? = null, val created_at: String? = null)
+data class AnimePaheEpisode(val id: Int? = null, val anime_id: Int? = null, val episode: Int? = null, val episode2: Int? = null, val edition: String? = null, val title: String? = null, val snapshot: String? = null, val disc: String? = null, val audio: String? = null, val duration: String? = null, val session: String? = null, val filler: Int? = null, val created_at: String? = null)
 
 class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() {
     override var mainUrl = "https://animepahe.pw"
@@ -38,162 +39,134 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
 
     var plugin: AnimePahePlugin? = null
 
-    private val interceptor = CfInterceptor()
+    // One hidden WebView owns the CF session. Replaying cf_clearance into OkHttp fails
+    // because Cloudflare binds it to the browser's TLS/HTTP2 fingerprint, so all
+    // animepahe.pw traffic stays inside this WebView's same-origin JS context.
+    private var webView: WebView? = null
+    private val sessionLock = Mutex()
 
-    inner class CfInterceptor : Interceptor {
-        override fun intercept(chain: Interceptor.Chain): Response {
-            val req = chain.request()
-            val path = req.url.encodedPath
-            val b = req.newBuilder()
-            if (path.startsWith("/api")) b.header("X-Requested-With", "XMLHttpRequest")
-            b.header("User-Agent", USER_AGENT)
-            b.header("Referer", "$mainUrl/")
-            prefs.getString("cf_cookies", null)?.let { b.header("Cookie", it) }
-            val resp = chain.proceed(b.build())
-            if (resp.code in 200..299) {
-                val sets = resp.headers("Set-Cookie")
-                if (sets.isNotEmpty()) mergeCookies(sets)
-                markOk()
-            }
-            return resp
-        }
-    }
+    private fun isChallenge(body: String): Boolean =
+        body.contains("Just a moment") || body.contains("cf-chl") || body.contains("cf-browser-verification")
 
-    private fun mergeCookies(sets: List<String>) {
-        val map = parseCookieMap(prefs.getString("cf_cookies", "") ?: "")
-        for (s in sets) {
-            val part = s.substringBefore(";").trim()
-            val idx = part.indexOf('=')
-            if (idx > 0) map[part.substring(0, idx)] = part.substring(idx + 1)
-        }
-        val joined = map.entries.joinToString("; ") { "${it.key}=${it.value}" }
-        // dedup cf_clearance rewrite by token change
-        val old = prefs.getString("cf_cookies", "")
-        val newClearance = map["cf_clearance"]
-        val oldClearance = parseCookieMap(old ?: "").getOrElse("cf_clearance") { null }
-        val edit = prefs.edit()
-        edit.putString("cf_cookies", joined)
-        if (newClearance != null && newClearance != oldClearance) {
-            edit.putLong("cf_saved_at", System.currentTimeMillis())
-        }
-        edit.apply()
-    }
-
-    private fun parseCookieMap(s: String): MutableMap<String, String> {
-        val m = mutableMapOf<String, String>()
-        s.split(";").forEach { p ->
-            val t = p.trim(); val i = t.indexOf('=')
-            if (i > 0) m[t.substring(0, i)] = t.substring(i + 1)
-        }
-        return m
-    }
-
-    private fun markOk() {
-        val now = System.currentTimeMillis()
-        val last = prefs.getLong("cf_last_ok_at", 0)
-        if (now - last > 30_000) prefs.edit().putLong("cf_last_ok_at", now).apply()
-    }
-
-    private val lastSolve = ConcurrentHashMap<String, Long>()
-    private suspend fun ensureSolved(url: String): Boolean {
-        val now = System.currentTimeMillis()
-        val last = lastSolve[mainUrl] ?: 0
-        if (now - last < 30_000) return false
-        val silent = silentSolve()
-        if (silent) { lastSolve[mainUrl] = System.currentTimeMillis(); return true }
-        val visible = visibleSolve()
-        if (visible) { lastSolve[mainUrl] = System.currentTimeMillis(); return true }
-        lastSolve[mainUrl] = System.currentTimeMillis() - 28_000 // 2s cooldown
-        return false
-    }
-
-    private suspend fun silentSolve(): Boolean {
-        return withContext(Dispatchers.Main) {
+    private suspend fun eval(wv: WebView, js: String): String? = withContext(Dispatchers.Main) {
+        suspendCancellableCoroutine { cont ->
             try {
-                val ctx = plugin?.activity?.applicationContext ?: context
-                val wv = WebView(ctx)
-                wv.settings.javaScriptEnabled = true
-                wv.settings.domStorageEnabled = true
-                wv.settings.userAgentString = USER_AGENT
-                val finished = CompletableDeferred<Boolean>()
-                wv.webViewClient = object : WebViewClient() {
-                    override fun onPageFinished(view: WebView?, url: String?) { finished.complete(true) }
-                }
-                wv.loadUrl(mainUrl)
-                try { kotlinx.coroutines.withTimeout(30_000) { finished.await() } } catch (_: Exception) { }
-                // poll cookies
-                repeat(60) {
-                    val cookies = CookieManager.getInstance().getCookie(mainUrl)
-                    if (cookies != null && cookies.contains("cf_clearance")) {
-                        saveSession(cookies, USER_AGENT, 12 * 60 * 60 * 1000L)
-                        CookieManager.getInstance().flush()
-                        return@withContext true
-                    }
-                    kotlinx.coroutines.delay(500)
-                }
-                false
-            } catch (_: Exception) { false }
+                wv.evaluateJavascript(js) { cont.resume(it) }
+            } catch (_: Throwable) {
+                if (cont.isActive) cont.resume(null)
+            }
         }
     }
 
-
-
-    private fun saveSession(cookies: String, ua: String, ttl: Long) {
-        val clamped = ttl.coerceIn(5 * 60 * 1000L, 12 * 60 * 60 * 1000L)
-        prefs.edit()
-            .putString("cf_cookies", cookies)
-            .putString("cf_user_agent", ua)
-            .putLong("cf_saved_at", System.currentTimeMillis())
-            .putLong("cf_ttl_ms", clamped)
-            .apply()
+    private suspend fun newWebView(): WebView? = withContext(Dispatchers.Main) {
+        try {
+            val act = plugin?.activity ?: return@withContext null
+            val wv = WebView(act)
+            wv.settings.javaScriptEnabled = true
+            wv.settings.domStorageEnabled = true
+            // Cloudflare expects the device's default WebView UA; a custom one breaks the solve.
+            wv.webViewClient = WebViewClient()
+            val holder = FrameLayout(act).apply { alpha = 0f }
+            act.addContentView(holder, FrameLayout.LayoutParams(1, 1))
+            holder.addView(wv, FrameLayout.LayoutParams(1, 1))
+            wv.loadUrl(mainUrl)
+            webView = wv
+            wv
+        } catch (_: Throwable) {
+            null
+        }
     }
 
-    private suspend fun visibleSolve(): Boolean {
-        val act = plugin?.activity ?: return false
-        val deferred = CompletableDeferred<String?>()
-        withContext(Dispatchers.Main) {
-            val frag = AnimePaheCfDialog()
-            frag.targetUrl = mainUrl
-            frag.userAgent = USER_AGENT
-            frag.deferred = deferred
-            frag.show(act.supportFragmentManager, "cf")
+    private suspend fun dropWebView() = withContext(Dispatchers.Main) {
+        webView?.let { wv ->
+            runCatching {
+                (wv.parent as? ViewGroup)?.removeView(wv)
+                wv.stopLoading()
+                wv.destroy()
+            }
         }
-        val cookies = try { kotlinx.coroutines.withTimeout(60_000) { deferred.await() } } catch (_: Exception) { null }
-        if (cookies != null && cookies.contains("cf_clearance")) {
-            saveSession(cookies, USER_AGENT, 12 * 60 * 60 * 1000L)
-            return true
+        webView = null
+    }
+
+    private suspend fun waitClear(wv: WebView, timeoutMs: Long): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            val state = eval(wv, "JSON.stringify({t:document.title,b:(document.body&&document.body.innerText)||''})")
+            if (state != null) {
+                try {
+                    val o = JSONObject(state)
+                    val title = o.optString("t")
+                    val body = o.optString("b")
+                    if (body.isNotBlank() && !isChallenge(title) && !isChallenge(body)) return true
+                } catch (_: Exception) {
+                }
+            }
+            delay(400)
         }
         return false
     }
 
-    private fun nearExpiry(): Boolean {
-        val savedAt = prefs.getLong("cf_saved_at", 0)
-        val ttl = prefs.getLong("cf_ttl_ms", 12 * 60 * 60 * 1000L)
-        if (savedAt == 0L) return true
-        return System.currentTimeMillis() - savedAt > (ttl * 0.75).toLong()
-    }
-
-    private suspend fun cfGet(path: String, headers: Map<String, String> = emptyMap()): NiceResponse? {
-        val url = "$mainUrl$path"
-        val ua = USER_AGENT
-        val resp = try { app.get(url, headers = headers + mapOf("user-agent" to ua), referer = mainUrl, interceptor = interceptor) } catch (_: Exception) { null }
-        if (resp != null && resp.code in 200..299) return resp
-        if (resp != null && (resp.code == 403 || isChallenge(resp.text))) {
-            android.util.Log.d("AnimePahe", "CF fail status=${resp.code} body=${resp.text.take(200)}")
-            if (ensureSolved(url)) {
-                return try { app.get(url, headers = headers + mapOf("user-agent" to ua), referer = mainUrl, interceptor = interceptor) } catch (_: Exception) { null }
+    private suspend fun xhr(wv: WebView, path: String): String? {
+        val key = "apRes" + System.nanoTime().toString(36)
+        val js = """
+            (function(){
+              window.$key=null;
+              var x=new XMLHttpRequest();
+              x.open('GET', ${JSONObject().put("p", path)}, true);
+              x.setRequestHeader('X-Requested-With','XMLHttpRequest');
+              x.timeout=15000;
+              x.onload=function(){window.$key={s:x.status,b:x.responseText}};
+              x.onerror=function(){window.$key={s:0,b:''}};
+              x.ontimeout=function(){window.$key={s:0,b:''}};
+              x.send();
+            })();
+        """.trimIndent()
+        eval(wv, js)
+        val deadline = System.currentTimeMillis() + 20_000
+        var result: String? = null
+        while (System.currentTimeMillis() < deadline) {
+            val raw = eval(wv, "window.$key")
+            if (raw != null && raw != "null" && raw != "undefined") {
+                try {
+                    val o = JSONObject(raw)
+                    val status = o.optInt("s", 0)
+                    val body = o.optString("b", "")
+                    if (status in 200..299 && !isChallenge(body)) result = body
+                } catch (_: Exception) {
+                }
+                break
             }
+            delay(200)
         }
-        return resp
+        eval(wv, "delete window.$key")
+        return result
     }
 
-    private fun isChallenge(body: String): Boolean = body.contains("Just a moment") || body.contains("cf-chl") || body.contains("cf-browser-verification")
+    private suspend fun cfGet(path: String): String? = sessionLock.withLock {
+        for (attempt in 0 until 2) {
+            var wv = webView
+            // Existing WebView: quick health check. Fresh one: let the challenge finish.
+            if (wv == null || !waitClear(wv, if (attempt == 0) 2_000L else 25_000L)) {
+                wv = newWebView()
+                if (wv == null || !waitClear(wv, 40_000L)) {
+                    dropWebView()
+                    continue
+                }
+            }
+            val body = xhr(wv, path)
+            if (body != null) return body
+            dropWebView() // challenge likely renewed — start a clean session next attempt
+        }
+        null
+    }
 
     override suspend fun search(query: String): List<SearchResponse> {
-        val resp = cfGet("/api?m=search&q=${java.net.URLEncoder.encode(query, "UTF-8")}", mapOf("X-Requested-With" to "XMLHttpRequest")) ?: return emptyList()
-        val body = resp.text
-        if (isChallenge(body)) return emptyList()
-        val parsed = try { ObjectMapper().registerKotlinModule().readValue(body, AnimePaheSearchResponse::class.java) } catch (_: Exception) { null } ?: return emptyList()
+        val body = cfGet("/api?m=search&q=${URLEncoder.encode(query, "UTF-8")}") ?: return emptyList()
+        val parsed = try {
+            ObjectMapper().registerKotlinModule().readValue(body, AnimePaheSearchResponse::class.java)
+        } catch (_: Exception) {
+            null
+        } ?: return emptyList()
         return parsed.data?.mapNotNull { a ->
             val session = a.session ?: return@mapNotNull null
             val title = a.title ?: return@mapNotNull null
@@ -207,9 +180,7 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
     override suspend fun load(url: String): LoadResponse? {
         val session = url.substringAfter("/anime/").substringBefore("?").trimEnd('/')
         if (session.isEmpty()) return null
-        val resp = cfGet("/anime/$session") ?: return null
-        val html = resp.text
-        if (isChallenge(html)) return null
+        val html = cfGet("/anime/$session") ?: return null
         val doc = Jsoup.parse(html)
         val title = doc.selectFirst("h1, .title, .anime-title")?.text()?.trim()
         val plot = doc.selectFirst(".synopsis, .description, meta[name=description]")?.attr("content")?.trim()
@@ -221,15 +192,17 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
         var page = 1
         var lastPage = 1
         do {
-            val r = cfGet("/api?m=release&id=$session&sort=episode_asc&page=$page", mapOf("X-Requested-With" to "XMLHttpRequest")) ?: break
-            val body = r.text
-            if (isChallenge(body)) break
-            val parsed = try { ObjectMapper().registerKotlinModule().readValue(body, AnimePaheReleaseResponse::class.java) } catch (_: Exception) { null } ?: break
+            val body = cfGet("/api?m=release&id=$session&sort=episode_asc&page=$page") ?: break
+            val parsed = try {
+                ObjectMapper().registerKotlinModule().readValue(body, AnimePaheReleaseResponse::class.java)
+            } catch (_: Exception) {
+                null
+            } ?: break
             lastPage = parsed.last_page ?: page
             parsed.data?.forEach { ep ->
                 val epSession = ep.session ?: return@forEach
                 episodes.add(newEpisode("$mainUrl/play/$session/$epSession") {
-                    this.name = ep.title ?: "Episode ${ep.episode ?: ""}".trim()
+                    this.name = ep.title?.ifBlank { null } ?: "Episode ${ep.episode ?: ""}".trim()
                     this.episode = ep.episode
                     this.posterUrl = ep.snapshot
                 })
@@ -244,8 +217,8 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
     }
 
     override suspend fun loadLinks(data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit): Boolean {
-        val resp = cfGet(data.removePrefix(mainUrl)) ?: return false
-        val doc = Jsoup.parse(resp.text)
+        val html = cfGet(data.removePrefix(mainUrl)) ?: return false
+        val doc = Jsoup.parse(html)
         val kwikLinks = mutableListOf<Pair<String, String>>()
         doc.select("[data-url]").forEach { el ->
             val u = el.attr("data-url")
@@ -263,18 +236,30 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
         var resolved = false
         for ((kwikUrl, label) in kwikLinks) {
             try {
-                val resolver = WebViewResolver(interceptUrl = Regex(""".*\.(mp4|m3u8).*"""), useOkhttp = false, timeout = 30_000L)
-                val (request, requests) = resolver.resolveUsingWebView(url = kwikUrl, referer = mainUrl, headers = mapOf("user-agent" to USER_AGENT))
+                val resolver = WebViewResolver(
+                    interceptUrl = Regex(""".*\.(mp4|m3u8).*"""),
+                    userAgent = null,
+                    useOkhttp = false,
+                    timeout = 30_000L
+                )
+                val (request, requests) = resolver.resolveUsingWebView(url = kwikUrl, referer = mainUrl)
                 val all = (listOfNotNull(request) + requests).map { it.url.toString() }
                 val media = all.firstOrNull { it.contains(".m3u8") || it.contains(".mp4") }
                 if (!media.isNullOrBlank()) {
                     val type = if (media.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-                    callback.invoke(newExtractorLink(name, name, media, type) { this.referer = mainUrl; this.quality = parseQuality(label) })
+                    callback.invoke(newExtractorLink(name, name, media, type) {
+                        this.referer = mainUrl
+                        this.quality = parseQuality(label)
+                    })
                     resolved = true
                     continue
                 }
-            } catch (_: Exception) { }
-            try { if (loadExtractor(kwikUrl, mainUrl, subtitleCallback, callback)) resolved = true } catch (_: Exception) { }
+            } catch (_: Exception) {
+            }
+            try {
+                if (loadExtractor(kwikUrl, mainUrl, subtitleCallback, callback)) resolved = true
+            } catch (_: Exception) {
+            }
         }
         return resolved
     }
@@ -282,6 +267,10 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
     private fun parseQuality(label: String): Int {
         val m = Regex("""(\d+)\s*p""").find(label)
         val res = m?.groupValues?.get(1)?.toIntOrNull() ?: return 0
-        return when { res <= 576 -> 480; res >= 800 -> 1080; else -> 720 }
+        return when {
+            res <= 576 -> 480
+            res >= 800 -> 1080
+            else -> 720
+        }
     }
 }

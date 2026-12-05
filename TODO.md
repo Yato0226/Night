@@ -1,6 +1,6 @@
 # Night — TODO
 
-> Versioning: each plugin change increments the integer `version` in that module's `build.gradle.kts` by 1 (1 -> 2 -> 3), mirrored in `description`. CloudStream auto-updates when the integer increases. This supersedes the earlier rejected 101/103 encoding. Current: AnimePahe v2, CinemaBZ v2. ExampleProvider template stays at 1.
+> Versioning: each plugin change increments the integer `version` in that module's `build.gradle.kts` by 1 (1 -> 2 -> 3), mirrored in `description`. CloudStream auto-updates when the integer increases. This supersedes the earlier rejected 101/103 encoding. Current: AnimePahe v3, CinemaBZ v2. ExampleProvider template stays at 1.
 
 CloudStream3 plugin repo. Each new site = one module cloned from `ExampleProvider/` (see `CinemaBZ/` and `AnimePahe/` for full providers: `build.gradle.kts`, `AndroidManifest.xml`, `*Plugin.kt` registration, provider implementation). `settings.gradle.kts` auto-includes any directory with a `build.gradle.kts`.
 
@@ -18,10 +18,9 @@ CloudStream3 plugin repo. Each new site = one module cloned from `ExampleProvide
 ### [x] AnimePahe — https://animepahe.pw
 - [x] Recon: `/api?m=search&q=`, `/api?m=release&id=&sort=episode_asc&page=`, `/anime/{session}`, `/play/{session}/{episode}`; kwik host is separately CF-protected.
 - [x] Scaffold + implement provider.
-- [x] CF handling: persistent session in `SharedPreferences("animepahe_cf")` — saved cookies + normalized UA, `CfInterceptor` client hints/referer/`X-Requested-With` on `/api`, `Set-Cookie` merge, 30s site-wide solve cooldown, learned TTL (5m–12h) with 75% near-expiry, one silent WebView solve then one visible `CfWebViewDialog` fallback. `WebViewResolver` kept only for kwik.
-- [x] Removed the hidden WebView XHR path, `cfAwareGet`, cookie cache, and `CloudflareKiller`.
-- [x] Build: `./gradlew AnimePahe:make --no-daemon` → BUILD SUCCESSFUL; artifact `AnimePahe/build/AnimePahe.cs3` (31,638 bytes, 2026-12-05).
-- [x] Earlier commits: `ad93ee5` (provider), `0aba923` (CI SDK fix), `6fc713b` (cookie replay), `a76086c` (hidden WebView). Persistent-session rewrite is committed in the current HEAD.
+- [x] CF handling v3: one persistent, invisible WebView owns the CF session; all `animepahe.pw` traffic is same-origin JS XHR from that WebView (no OkHttp, no cookie replay, no dialog, default WebView UA). `WebViewResolver(userAgent = null, useOkhttp = false)` only for kwik media. `AnimePaheCfDialog.kt` removed. Cookie replay was proven unworkable: `cf_clearance` is TLS/HTTP2-fingerprint bound as well as cookie+UA bound.
+- [x] Build: `./gradlew AnimePahe:make --no-daemon` → BUILD SUCCESSFUL; artifact `AnimePahe/build/AnimePahe.cs3` (2026-12-06). D8 Kotlin-metadata warnings are pre-existing toolchain noise, not errors.
+- [x] Earlier commits: `ad93ee5` (provider), `0aba923` (CI SDK fix), `6fc713b` (cookie replay), `a76086c` (hidden WebView), `358d547` (persistent session), `d63f970`, `7c07236`. v3 replaces those CF paths; changes are uncommitted in the working tree.
 - [ ] Runtime verification inside CloudStream (not yet done).
 
 ### [ ] Miruro — https://www.miruro.tv
