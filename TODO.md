@@ -1,18 +1,61 @@
 # Night — TODO
 
-CloudStream3 plugin repo. Each new site = one module cloned from `ExampleProvider/` (see `CinemaBZ/` for a full provider: `build.gradle.kts`, `AndroidManifest.xml`, `*Plugin.kt` registration, `*Provider.kt` implementation). `settings.gradle.kts` auto-includes any directory with a `build.gradle.kts`.
+CloudStream3 plugin repo. Each new site = one module cloned from `ExampleProvider/` (see `CinemaBZ/` and `AnimePahe/` for full providers: `build.gradle.kts`, `AndroidManifest.xml`, `*Plugin.kt` registration, provider implementation). `settings.gradle.kts` auto-includes any directory with a `build.gradle.kts`.
 
-## New extensions
+## Per-extension checklist (repeat for every site)
 
-For each site: find its search/metadata API and video-source flow → scaffold module → implement `search` / `getMainPage` / `load` / `loadLinks` → build and smoke-test → add a row to `README.md`.
+1. Recon: find search / metadata / episode APIs and the video-source flow (real HTTP responses, no guessing).
+2. Scaffold module from `ExampleProvider/`: `build.gradle.kts`, `AndroidManifest.xml`, `*Plugin.kt`, `*Provider.kt`.
+3. Implement `search`, `load` (or `getMainPage` if the site has a home feed), and `loadLinks`.
+4. Build: `ANDROID_HOME="$HOME/android-sdk" ./gradlew <Module>:make --no-daemon`; confirm `BUILD SUCCESSFUL` and `<Module>/build/<Module>.cs3`.
+5. Add a row to `README.md`, update this file, commit with a descriptive message.
+6. Verify in CloudStream; record any runtime gaps.
 
-- [x] **AnimePahe** — https://animepahe.pw — search/release APIs, kwik via WebViewResolver; `CloudflareKiller` for managed CF + visible `DialogFragment` fallback for interactive Turnstile with per-host cookie cache (1h TTL). Build: `./gradlew AnimePahe:make` → BUILD SUCCESSFUL, `AnimePahe/build/AnimePahe.cs3` (28213 bytes). Runtime behavior not yet verified in CloudStream.
-- [ ] **Miruro** — https://www.miruro.tv
-- [ ] **ReAnime** — https://reanime.cz
-- [ ] **1Waves** — https://www.1waves.gd
-- [ ] **SweetFox** — https://sweetfox.st
-- [ ] **HydraHD** — https://hydrahd.gd
-- [ ] **ShioPa** — https://shiopa.com
+## Extensions
+
+### [x] AnimePahe — https://animepahe.pw
+- [x] Recon: `/api?m=search&q=`, `/api?m=release&id=&sort=episode_asc&page=`, `/anime/{session}`, `/play/{session}/{episode}`; kwik host is separately CF-protected.
+- [x] Scaffold + implement provider.
+- [x] CF handling: `CloudflareKiller` for managed challenges, visible `DialogFragment` fallback for interactive Turnstile, per-host cookie cache (1h TTL), `WebViewResolver` for kwik.
+- [x] Build: `./gradlew AnimePahe:make --no-daemon` → BUILD SUCCESSFUL; artifact `AnimePahe/build/AnimePahe.cs3` (28,213 bytes).
+- [x] Commit `ad93ee5` — "Add AnimePahe provider with Cloudflare fallback".
+- [ ] Runtime verification inside CloudStream (not yet done).
+
+### [ ] Miruro — https://www.miruro.tv
+- [ ] Recon search / metadata / episode / video endpoints.
+- [ ] Scaffold `Miruro/` module and implement provider.
+- [ ] Build `./gradlew Miruro:make --no-daemon` and verify `Miruro/build/Miruro.cs3`.
+- [ ] README row + commit.
+
+### [ ] ReAnime — https://reanime.cz
+- [ ] Recon search / metadata / episode / video endpoints.
+- [ ] Scaffold `ReAnime/` module and implement provider.
+- [ ] Build `./gradlew ReAnime:make --no-daemon` and verify `ReAnime/build/ReAnime.cs3`.
+- [ ] README row + commit.
+
+### [ ] 1Waves — https://www.1waves.gd
+- [ ] Recon search / metadata / episode / video endpoints.
+- [ ] Scaffold `1Waves/` module and implement provider. Module/directory name cannot start with a digit — pick a safe module name (e.g. `OneWaves`) and use it in gradle/module paths.
+- [ ] Build `./gradlew OneWaves:make --no-daemon` and verify `OneWaves/build/OneWaves.cs3`.
+- [ ] README row + commit.
+
+### [ ] SweetFox — https://sweetfox.st
+- [ ] Recon search / metadata / episode / video endpoints.
+- [ ] Scaffold `SweetFox/` module and implement provider.
+- [ ] Build `./gradlew SweetFox:make --no-daemon` and verify `SweetFox/build/SweetFox.cs3`.
+- [ ] README row + commit.
+
+### [ ] HydraHD — https://hydrahd.gd
+- [ ] Recon search / metadata / episode / video endpoints.
+- [ ] Scaffold `HydraHD/` module and implement provider.
+- [ ] Build `./gradlew HydraHD:make --no-daemon` and verify `HydraHD/build/HydraHD.cs3`.
+- [ ] README row + commit.
+
+### [ ] ShioPa — https://shiopa.com
+- [ ] Recon search / metadata / episode / video endpoints.
+- [ ] Scaffold `ShioPa/` module and implement provider.
+- [ ] Build `./gradlew ShioPa:make --no-daemon` and verify `ShioPa/build/ShioPa.cs3`.
+- [ ] README row + commit.
 
 ## CinemaBZ domain migration — DONE (commit 64ab835)
 
@@ -27,7 +70,8 @@ Scope confirmed: only `mainUrl` and the README link reference the old domain. Pl
 
 Not applied (optional): `dcloud` / `cookiebakers` stream servers now in the site's JS; dead speedrace fallback left in place (embed fallbacks still work, videasy is `.net` now).
 
-## Close-out
+## Close-out (after every extension is built)
 
 - [ ] `./gradlew make makePluginsJson` — build all plugins + regenerate `plugins.json`.
 - [ ] Verify `repo.json` / generated `plugins.json` list every new plugin.
+- [ ] Runtime smoke-test each plugin inside CloudStream; record gaps here.
