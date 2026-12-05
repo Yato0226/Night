@@ -141,7 +141,8 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
         val deadline = System.currentTimeMillis() + timeoutMs
         var lastState = ""
         while (System.currentTimeMillis() < deadline) {
-            val state = eval(wv, "JSON.stringify({t:document.title,b:(document.body&&document.body.innerText)||''})")
+            // evaluateJavascript already JSON-encodes the result; stringify would double-encode it.
+            val state = eval(wv, "({t:document.title,b:(document.body&&document.body.innerText)||''})")
             if (state != null) {
                 lastState = state
                 try {
