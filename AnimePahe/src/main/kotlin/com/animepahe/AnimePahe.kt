@@ -45,17 +45,16 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
             val req = chain.request()
             val path = req.url.encodedPath
             val b = req.newBuilder()
-            b.header("sec-ch-ua-mobile", "?1")
-            b.header("sec-ch-ua-platform", "\"Android\"")
             if (path.startsWith("/api")) b.header("X-Requested-With", "XMLHttpRequest")
-            val ua = prefs.getString("cf_user_agent", USER_AGENT) ?: USER_AGENT
-            b.header("User-Agent", ua)
+            b.header("User-Agent", USER_AGENT)
             b.header("Referer", "$mainUrl/")
             prefs.getString("cf_cookies", null)?.let { b.header("Cookie", it) }
             val resp = chain.proceed(b.build())
-            val sets = resp.headers("Set-Cookie")
-            if (sets.isNotEmpty()) mergeCookies(sets)
-            if (resp.code in 200..299) markOk()
+            if (resp.code in 200..299) {
+                val sets = resp.headers("Set-Cookie")
+                if (sets.isNotEmpty()) mergeCookies(sets)
+                markOk()
+            }
             return resp
         }
     }
@@ -100,12 +99,12 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
         val now = System.currentTimeMillis()
         val last = lastSolve[mainUrl] ?: 0
         if (now - last < 30_000) return false
-        lastSolve[mainUrl] = now
-        // silent solve
         val silent = silentSolve()
-        if (silent) return true
-        // visible
-        return visibleSolve()
+        if (silent) { lastSolve[mainUrl] = System.currentTimeMillis(); return true }
+        val visible = visibleSolve()
+        if (visible) { lastSolve[mainUrl] = System.currentTimeMillis(); return true }
+        lastSolve[mainUrl] = System.currentTimeMillis() - 28_000 // 2s cooldown
+        return false
     }
 
     private suspend fun silentSolve(): Boolean {
@@ -115,37 +114,29 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
                 val wv = WebView(ctx)
                 wv.settings.javaScriptEnabled = true
                 wv.settings.domStorageEnabled = true
-                val ua = normalizeUa(USER_AGENT)
-                wv.settings.userAgentString = ua
-                wv.webViewClient = WebViewClient()
+                wv.settings.userAgentString = USER_AGENT
+                val finished = CompletableDeferred<Boolean>()
+                wv.webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView?, url: String?) { finished.complete(true) }
+                }
                 wv.loadUrl(mainUrl)
-                var cleared = false
-                repeat(30) {
-                    val snap = suspendCoroutine<String> { cont ->
-                        wv.evaluateJavascript("document.title + ' ' + (document.body && document.body.innerText ? document.body.innerText : '')") { cont.resume(it ?: "\"\"") }
-                    }
-                    if (!snap.contains("Just a moment") && !snap.contains("cf-chl") && !snap.contains("cf-browser-verification")) {
-                        cleared = true
-                        return@repeat
+                try { kotlinx.coroutines.withTimeout(30_000) { finished.await() } } catch (_: Exception) { }
+                // poll cookies
+                repeat(60) {
+                    val cookies = CookieManager.getInstance().getCookie(mainUrl)
+                    if (cookies != null && cookies.contains("cf_clearance")) {
+                        saveSession(cookies, USER_AGENT, 12 * 60 * 60 * 1000L)
+                        CookieManager.getInstance().flush()
+                        return@withContext true
                     }
                     kotlinx.coroutines.delay(500)
                 }
-                if (!cleared) return@withContext false
-                val cookies = CookieManager.getInstance().getCookie(mainUrl)
-                if (cookies != null && cookies.contains("cf_clearance")) {
-                    saveSession(cookies, ua, 12 * 60 * 60 * 1000L)
-                    true
-                } else false
+                false
             } catch (_: Exception) { false }
         }
     }
 
-    private fun normalizeUa(ua: String): String {
-        var u = ua.replace("; wv", "").replace(Regex("Version/[^ ]*"), "")
-        u = u.replace("Android TV", "Android")
-        if (!u.contains("Mobile") && u.contains("Safari/")) u = u.replace("Safari/", "Mobile Safari/")
-        return u
-    }
+
 
     private fun saveSession(cookies: String, ua: String, ttl: Long) {
         val clamped = ttl.coerceIn(5 * 60 * 1000L, 12 * 60 * 60 * 1000L)
@@ -163,13 +154,13 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
         withContext(Dispatchers.Main) {
             val frag = AnimePaheCfDialog()
             frag.targetUrl = mainUrl
-            frag.userAgent = normalizeUa(USER_AGENT)
+            frag.userAgent = USER_AGENT
             frag.deferred = deferred
             frag.show(act.supportFragmentManager, "cf")
         }
         val cookies = try { kotlinx.coroutines.withTimeout(60_000) { deferred.await() } } catch (_: Exception) { null }
         if (cookies != null && cookies.contains("cf_clearance")) {
-            saveSession(cookies, normalizeUa(USER_AGENT), 12 * 60 * 60 * 1000L)
+            saveSession(cookies, USER_AGENT, 12 * 60 * 60 * 1000L)
             return true
         }
         return false
@@ -184,13 +175,13 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
 
     private suspend fun cfGet(path: String, headers: Map<String, String> = emptyMap()): NiceResponse? {
         val url = "$mainUrl$path"
-        // near-expiry proactive
-        if (nearExpiry()) ensureSolved(url)
-        val resp = try { app.get(url, headers = headers + mapOf("user-agent" to (prefs.getString("cf_user_agent", USER_AGENT) ?: USER_AGENT)), referer = mainUrl, interceptor = interceptor) } catch (_: Exception) { null }
+        val ua = USER_AGENT
+        val resp = try { app.get(url, headers = headers + mapOf("user-agent" to ua), referer = mainUrl, interceptor = interceptor) } catch (_: Exception) { null }
         if (resp != null && resp.code in 200..299) return resp
         if (resp != null && (resp.code == 403 || isChallenge(resp.text))) {
+            android.util.Log.d("AnimePahe", "CF fail status=${resp.code} body=${resp.text.take(200)}")
             if (ensureSolved(url)) {
-                return try { app.get(url, headers = headers + mapOf("user-agent" to (prefs.getString("cf_user_agent", USER_AGENT) ?: USER_AGENT)), referer = mainUrl, interceptor = interceptor) } catch (_: Exception) { null }
+                return try { app.get(url, headers = headers + mapOf("user-agent" to ua), referer = mainUrl, interceptor = interceptor) } catch (_: Exception) { null }
             }
         }
         return resp
