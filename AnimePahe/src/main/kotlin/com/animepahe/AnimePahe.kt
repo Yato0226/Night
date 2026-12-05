@@ -2,7 +2,6 @@ package com.animepahe
 
 import android.webkit.CookieManager
 import com.lagradost.cloudstream3.*
-import com.lagradost.cloudstream3.network.CloudflareKiller
 import com.lagradost.cloudstream3.network.WebViewResolver
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
@@ -68,31 +67,38 @@ class AnimePahe : MainAPI() {
     override val supportedTypes = setOf(TvType.Anime)
 
     private val xhrHeaders = mapOf("X-Requested-With" to "XMLHttpRequest")
-    private val cfKiller = CloudflareKiller()
     private fun parseCookies(s: String): Map<String, String> =
         s.split(";").mapNotNull { p ->
             val t = p.trim(); val i = t.indexOf('=')
             if (i > 0) t.substring(0, i) to t.substring(i + 1) else null
         }.toMap()
 
-    private val cfCache = mutableMapOf<String, Pair<String, Long>>()
-    private val CF_TTL = 3_600_000L
+    private val cfCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
+    private val CF_TTL = 900_000L
 
     private suspend fun cfAwareGet(url: String, headers: Map<String, String> = emptyMap(), referer: String? = mainUrl): NiceResponse? {
         val host = try { java.net.URL(url).host } catch (_: Exception) { url }
         val now = System.currentTimeMillis()
-        cfCache[host]?.let { (c, t) -> if (now - t > CF_TTL) cfCache.remove(host) }
+        cfCache[host]?.let { (_, t) -> if (now - t > CF_TTL) cfCache.remove(host) }
+        val reqHeaders = headers + ("user-agent" to USER_AGENT)
         // try cached cookies
         cfCache[host]?.first?.let { c ->
-            try { val r = app.get(url, headers = headers, referer = referer ?: mainUrl, cookies = parseCookies(c)); if (!isCfChallenge(r.text, r.code)) return r } catch (_: Exception) { }
+            try {
+                val r = app.get(url, headers = reqHeaders, referer = referer ?: mainUrl, cookies = parseCookies(c))
+                if (!isCfChallenge(r.text, r.code)) return r
+                cfCache.remove(host)
+            } catch (_: Exception) { }
         }
-        // normal with CloudflareKiller
-        val r = try { app.get(url, headers = headers, referer = referer ?: mainUrl, interceptor = cfKiller) } catch (_: Exception) { return null }
+        // plain request
+        val r = try { app.get(url, headers = reqHeaders, referer = referer ?: mainUrl) } catch (_: Exception) { return null }
         if (!isCfChallenge(r.text, r.code)) return r
         // visible solve
-        val cookies = solveCfVisible(url) ?: return r
+        val cookies = solveCfVisible(url) ?: return null
         cfCache[host] = cookies to now
-        return try { app.get(url, headers = headers, referer = referer ?: mainUrl, cookies = parseCookies(cookies)) } catch (_: Exception) { r }
+        return try {
+            val r2 = app.get(url, headers = reqHeaders, referer = referer ?: mainUrl, cookies = parseCookies(cookies))
+            if (isCfChallenge(r2.text, r2.code)) null else r2
+        } catch (_: Exception) { null }
     }
 
     private fun isCfChallenge(body: String?, code: Int?): Boolean {
@@ -134,7 +140,8 @@ class AnimePahe : MainAPI() {
         var poster: String? = null
         try {
             val resp = cfAwareGet("$mainUrl/anime/$session")
-            val doc = Jsoup.parse(resp?.text ?: "")
+            if (resp == null || isCfChallenge(resp.text, resp.code)) return null
+            val doc = Jsoup.parse(resp.text)
             title = doc.selectFirst("h1, .title, .anime-title")?.text()?.trim()
             plot = doc.selectFirst(".synopsis, .description, meta[name=description]")?.attr("content")?.trim()
                 ?: doc.selectFirst(".synopsis, .description")?.text()?.trim()
@@ -198,12 +205,8 @@ class AnimePahe : MainAPI() {
                     useOkhttp = false,
                     timeout = 30_000L
                 )
-                // Probe kwik with CF killer first; visible solve if challenged.
-                val probe = try { app.get(kwikUrl, referer = mainUrl, interceptor = cfKiller) } catch (_: Exception) { null }
-                if (probe != null && isCfChallenge(probe.text, probe.code)) {
-                    val c = solveCfVisible(kwikUrl)
-                    if (c != null) cfCache[kwikUrl] = c to System.currentTimeMillis()
-                }
+                // Ensure kwik CF solved via same path.
+                cfAwareGet(kwikUrl)
                 val (request, requests) = resolver.resolveUsingWebView(
                     url = kwikUrl,
                     referer = mainUrl,
