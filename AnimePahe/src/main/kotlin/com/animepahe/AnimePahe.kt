@@ -50,6 +50,15 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
     private var webHolder: FrameLayout? = null
     private val sessionLock = Mutex()
 
+    // Image host is CF-gated and replaying cookies into Coil fails (fingerprint-bound),
+    // so posters are fetched same-origin in a second hidden WebView and handed to Coil
+    // as data URIs, which its built-in DataUriFetcher decodes.
+    private val imageOrigin = "https://i.animepahe.pw"
+    private var imageWv: WebView? = null
+    private var imageHolder: FrameLayout? = null
+    private val imageLock = Mutex()
+    private val imageCache = mutableMapOf<String, String>()
+
     private fun isChallenge(body: String): Boolean {
         val b = body.lowercase()
         return listOf(
@@ -166,6 +175,128 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
         return false
     }
 
+    private suspend fun newImageWebView(): WebView? = withContext(Dispatchers.Main) {
+        try {
+            val act = plugin?.activity
+            val ctx = act?.applicationContext ?: context
+            val wv = WebView(ctx)
+            wv.settings.javaScriptEnabled = true
+            wv.settings.domStorageEnabled = true
+            wv.webViewClient = WebViewClient()
+            runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true) }
+            if (act != null) {
+                try {
+                    val holder = FrameLayout(ctx)
+                    val lp = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    holder.alpha = 0f
+                    holder.isClickable = false
+                    holder.isFocusable = false
+                    wv.isClickable = false
+                    wv.isFocusable = false
+                    holder.addView(wv, lp)
+                    imageHolder = holder
+                    act.addContentView(holder, lp)
+                } catch (e: Throwable) {
+                    Log.i("AnimePahe", "Image WebView attach failed: ${e.message}")
+                }
+            }
+            wv.loadUrl(imageOrigin)
+            imageWv = wv
+            wv
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private suspend fun dropImageWebView() = withContext(Dispatchers.Main) {
+        imageWv?.let { wv ->
+            runCatching {
+                wv.stopLoading()
+                (imageHolder?.parent as? ViewGroup)?.removeView(imageHolder)
+                wv.destroy()
+            }
+        }
+        imageWv = null
+        imageHolder = null
+    }
+
+    private suspend fun waitImageReady(wv: WebView, timeoutMs: Long): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var lastState = ""
+        while (System.currentTimeMillis() < deadline) {
+            val state = eval(wv, "({o:location.origin,t:document.title,b:(document.body&&document.body.innerText)||''})")
+            if (state != null) {
+                lastState = state
+                try {
+                    val o = JSONObject(state)
+                    val title = o.optString("t")
+                    val body = o.optString("b")
+                    if (o.optString("o") == imageOrigin && !isChallenge(title) && !isChallenge(body)) {
+                        withContext(Dispatchers.Main) { imageHolder?.visibility = View.INVISIBLE }
+                        return true
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            delay(400)
+        }
+        Log.i("AnimePahe", "Image host did not clear last=${lastState.take(160)}")
+        return false
+    }
+
+    private suspend fun imageDataUrl(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        return imageLock.withLock {
+            imageCache[url]?.let { cached -> if (cached.isEmpty()) null else cached }?.let { return@withLock it }
+            var wv = imageWv
+            if (wv == null || !waitImageReady(wv, 2_000L)) {
+                wv = newImageWebView()
+                if (wv == null) return@withLock null
+                if (!waitImageReady(wv, 40_000L)) {
+                    dropImageWebView()
+                    return@withLock null
+                }
+            }
+            val key = "apImg" + System.nanoTime().toString(36)
+            val jsPath = JSONObject.quote(url)
+            val js = """
+                (function(){
+                  window.$key=null;
+                  fetch($jsPath,{credentials:'same-origin'})
+                    .then(function(r){ if(!r.ok) throw 0; return r.blob(); })
+                    .then(function(b){
+                      var fr=new FileReader();
+                      fr.onload=function(){ window.$key={v:fr.result} };
+                      fr.onerror=function(){ window.$key={v:''} };
+                      fr.readAsDataURL(b);
+                    })
+                    .catch(function(){ window.$key={v:''} });
+                })();
+            """.trimIndent()
+            eval(wv, js)
+            val deadline = System.currentTimeMillis() + 20_000
+            var result: String? = null
+            while (System.currentTimeMillis() < deadline) {
+                val raw = eval(wv, "window.$key")
+                if (raw != null && raw != "null" && raw != "undefined") {
+                    try {
+                        val v = JSONObject(raw).optString("v")
+                        if (v.startsWith("data:image/")) result = v
+                    } catch (_: Exception) {
+                    }
+                    break
+                }
+                delay(200)
+            }
+            eval(wv, "delete window.$key")
+            imageCache[url] = result ?: ""
+            result
+        }
+    }
+
     private suspend fun xhr(wv: WebView, path: String): String? {
         val key = "apRes" + System.nanoTime().toString(36)
         val jsPath = JSONObject.quote(path)
@@ -245,8 +376,9 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
         return parsed.data?.mapNotNull { a ->
             val session = a.session ?: return@mapNotNull null
             val title = a.title ?: return@mapNotNull null
+            val posterUrl = imageDataUrl(a.poster) ?: a.poster
             newAnimeSearchResponse(title, "$mainUrl/anime/$session", TvType.Anime) {
-                this.posterUrl = a.poster
+                this.posterUrl = posterUrl
                 this.year = a.year
             }
         } ?: emptyList()
@@ -276,17 +408,19 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
             lastPage = parsed.last_page ?: page
             parsed.data?.forEach { ep ->
                 val epSession = ep.session ?: return@forEach
+                val epPoster = imageDataUrl(ep.snapshot) ?: ep.snapshot
                 episodes.add(newEpisode("$mainUrl/play/$session/$epSession") {
                     this.name = ep.title?.ifBlank { null } ?: "Episode ${ep.episode ?: ""}".trim()
                     this.episode = ep.episode
-                    this.posterUrl = ep.snapshot
+                    this.posterUrl = epPoster
                 })
             }
             page++
         } while (page <= lastPage && page <= 20)
 
+        val seriesPoster = imageDataUrl(poster) ?: poster
         return newTvSeriesLoadResponse(title ?: session, url, TvType.Anime, episodes) {
-            this.posterUrl = poster
+            this.posterUrl = seriesPoster
             this.plot = plot
         }
     }
@@ -323,7 +457,8 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
                 if (!media.isNullOrBlank()) {
                     val type = if (media.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
                     callback.invoke(newExtractorLink(name, name, media, type) {
-                        this.referer = mainUrl
+                        // Vault CDN serves the HLS manifest and keys only to kwik.cx referers.
+                        this.referer = "https://kwik.cx/"
                         this.quality = parseQuality(label)
                     })
                     resolved = true

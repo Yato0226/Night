@@ -1,6 +1,6 @@
 # Night — TODO
 
-> Versioning: each plugin change increments the integer `version` in that module's `build.gradle.kts` by 1 (1 -> 2 -> 3), mirrored in `description`. CloudStream auto-updates when the integer increases. This supersedes the earlier rejected 101/103 encoding. Current: AnimePahe v11, CinemaBZ v2. ExampleProvider template stays at 1.
+> Versioning: each plugin change increments the integer `version` in that module's `build.gradle.kts` by 1 (1 -> 2 -> 3), mirrored in `description`. CloudStream auto-updates when the integer increases. This supersedes the earlier rejected 101/103 encoding. Current: AnimePahe v12, CinemaBZ v2. ExampleProvider template stays at 1.
 
 CloudStream3 plugin repo. Each new site = one module cloned from `ExampleProvider/` (see `CinemaBZ/` and `AnimePahe/` for full providers: `build.gradle.kts`, `AndroidManifest.xml`, `*Plugin.kt` registration, provider implementation). `settings.gradle.kts` auto-includes any directory with a `build.gradle.kts`.
 
@@ -26,8 +26,9 @@ CloudStream3 plugin repo. Each new site = one module cloned from `ExampleProvide
 - [ ] Verify `cf_clearance` in logcat inside the real CloudStream app. Plugin tester has no Activity, so its failure does not prove the app path fails.
 - [x] CF handling v9: `waitClear` was double-encoding its state — `evaluateJavascript` already returns a JSON string, so `JSON.stringify(...)` made `JSONObject(state)` throw on every poll and the clear was never observed. It now evaluates an object literal directly. Real-app log proved the page was already cleared (`animepahe :: okay-ish anime website`) when timeout fired.
 - [x] CF handling v10: same-origin XHR interpolated `JSONObject().put("p", path)` as a JS object literal, so `x.open()` received `[object Object]` and the API returned 404 `{"message": ""}`. It now uses `JSONObject.quote(path)`; the same query returns 200 JSON from the cleared browser.
-- [x] Publishing: raw `builds` branch URL serves stale cached artifacts; plugin repo uses `refs/tags/builds-v11/...` URLs. Note: `repo.json` on master must be updated too — CI copies it onto `builds` and otherwise silently reverts the repo to v7.
+- [x] Publishing: raw `builds` branch URL serves stale cached artifacts; plugin repo uses `refs/tags/builds-v12/...` URLs. Note: `repo.json` on master must be updated too — CI copies it onto `builds` and otherwise silently reverts the repo to v7.
 - [x] AnimePahe v11: Jackson rejected the site's new `next_page_url`/`prev_page_url` fields, so successful search JSON never parsed. Mappers now ignore unknown fields. The alpha-0 WebView also swallowed touches; its holder goes INVISIBLE once CF clears, so the app is clickable again.
+- [x] AnimePahe v12: media URLs only work with `Referer: https://kwik.cx/` (verified on vault host), so links now carry that referer. `i.animepahe.pw` poster/snapshots are CF-gated and cookie replay is refuted; posters are fetched same-origin in a second hidden WebView and passed to Coil as data URIs (Coil 3.3.0 has DataUriFetcher). Runtime verification pending.
 - [ ] Runtime verification inside CloudStream (not yet done).
 
 ### [ ] Miruro — https://www.miruro.tv
