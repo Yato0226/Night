@@ -16,10 +16,10 @@ CloudStream3 plugin repo. Each new site = one module cloned from `ExampleProvide
 ### [x] AnimePahe — https://animepahe.pw
 - [x] Recon: `/api?m=search&q=`, `/api?m=release&id=&sort=episode_asc&page=`, `/anime/{session}`, `/play/{session}/{episode}`; kwik host is separately CF-protected.
 - [x] Scaffold + implement provider.
-- [x] CF handling: visible `DialogFragment` solve using CloudStream `USER_AGENT`, per-host cookie cache (15m TTL, evicted on challenge), `WebViewResolver` for kwik. `CloudflareKiller` removed because its constructor wiped the global WebView cookie jar and pinned stale cookies.
-- [x] Fix round: WebView/retry UA now match; dialog only accepts the solved target URL and rejects interstitial titles; persistent challenges return `null` instead of a 403 body parsed as zero results.
-- [x] Build: `./gradlew AnimePahe:make --no-daemon` → BUILD SUCCESSFUL; artifact `AnimePahe/build/AnimePahe.cs3` (27,941 bytes, 2026-12-05).
-- [x] Commits: `ad93ee5` (initial provider), `0aba923` (CI SDK fix); CF solve fix committed after this record.
+- [x] CF handling pivot: exported `cf_clearance` is IP/UA/fingerprint-bound and not portable, and `WebViewResolver` cannot return JSON bodies. Replaced OkHttp/cookie replay with one hidden same-origin WebView that clears the challenge and runs `/api` XHRs from inside that context; `WebViewResolver` kept only for kwik.
+- [x] Deleted `AnimePaheCfDialog.kt`; removed `cfAwareGet`, cookie cache, and `CloudflareKiller`.
+- [x] Build: `./gradlew AnimePahe:make --no-daemon` → BUILD SUCCESSFUL; artifact `AnimePahe/build/AnimePahe.cs3` (26,289 bytes, 2026-12-05).
+- [x] Commits: `ad93ee5` (initial provider), `0aba923` (CI SDK fix), `6fc713b` (CF cookie replay fix); hidden-WebView rewrite committed after this record.
 - [ ] Runtime verification inside CloudStream (not yet done).
 
 ### [ ] Miruro — https://www.miruro.tv
