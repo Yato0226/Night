@@ -1,0 +1,62 @@
+[
+    {
+        "fileHash": "sha256-9924ac7f607b15697601afcc2958536a102b7a736e3ea0ed78ab19b6bacae5a0",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/Yato0226/Night",
+        "fileSize": 30247,
+        "status": 1,
+        "language": "en",
+        "authors": [
+            "Yato0226"
+        ],
+        "tvTypes": [
+            "Anime"
+        ],
+        "version": 8,
+        "internalName": "AnimePahe",
+        "description": "AnimePahe - Stream Anime v8",
+        "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-v8/AnimePahe.cs3",
+        "name": "AnimePahe"
+    },
+    {
+        "fileHash": "sha256-197c55c3fa78617d99452cd329f246253557170bb0d220de9e798fc24f7df38d",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/Yato0226/Night",
+        "fileSize": 38667,
+        "status": 1,
+        "language": "en",
+        "authors": [
+            "Yato0226"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 2,
+        "internalName": "CinemaBZ",
+        "description": "CinemaBZ - Stream Movies & TV Shows v2",
+        "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-v8/CinemaBZ.cs3",
+        "name": "CinemaBZ"
+    },
+    {
+        "iconUrl": "https://upload.wikimedia.org/wikipedia/commons/2/2f/Korduene_Logo.png",
+        "fileHash": "sha256-0c28558f3981f6064adf2f2d6481012cf3f68a51b399ea66ddcff03431fb0be2",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/Yato0226/Night",
+        "fileSize": 7366,
+        "status": 1,
+        "language": "en",
+        "authors": [
+            "Cloudburst",
+            "Luna712"
+        ],
+        "tvTypes": [
+            "Movie"
+        ],
+        "version": 1,
+        "internalName": "ExampleProvider",
+        "description": "Lorem ipsum",
+        "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-v8/ExampleProvider.cs3",
+        "name": "ExampleProvider"
+    }
+]
