@@ -11,7 +11,8 @@ class AnimePahePlugin : Plugin() {
 
     override fun load(context: Context) {
         activity = context as? AppCompatActivity
-        val provider = AnimePahe()
+        val prefs = context.getSharedPreferences("animepahe_cf", Context.MODE_PRIVATE)
+        val provider = AnimePahe(context, prefs)
         provider.plugin = this
         registerMainAPI(provider)
     }
