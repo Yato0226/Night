@@ -1,6 +1,6 @@
 # Night — TODO
 
-> Versioning: every plugin change bumps the integer `version` in that module's `build.gradle.kts` (v1.01 = `101`) and mirrors it in `description`. CloudStream auto-updates when the integer increases. Current: AnimePahe v1.03, CinemaBZ v1.01. ExampleProvider template stays at 1.
+> Versioning: each plugin change increments the integer `version` in that module's `build.gradle.kts` by 1 (1 -> 2 -> 3), mirrored in `description`. CloudStream auto-updates when the integer increases. This supersedes the earlier rejected 101/103 encoding. Current: AnimePahe v2, CinemaBZ v2. ExampleProvider template stays at 1.
 
 CloudStream3 plugin repo. Each new site = one module cloned from `ExampleProvider/` (see `CinemaBZ/` and `AnimePahe/` for full providers: `build.gradle.kts`, `AndroidManifest.xml`, `*Plugin.kt` registration, provider implementation). `settings.gradle.kts` auto-includes any directory with a `build.gradle.kts`.
 
