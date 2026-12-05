@@ -31,11 +31,12 @@ CloudStream3 plugin repo. Each new site = one module cloned from `ExampleProvide
 - [x] AnimePahe v12: media URLs only work with `Referer: https://kwik.cx/` (verified on vault host), so links now carry that referer. `i.animepahe.pw` poster/snapshots are CF-gated and cookie replay is refuted; posters are fetched same-origin in a second hidden WebView and passed to Coil as data URIs (Coil 3.3.0 has DataUriFetcher). Runtime verification pending.
 - [ ] Runtime verification inside CloudStream (not yet done).
 
-### [ ] Miruro — https://www.miruro.tv
-- [ ] Recon search / metadata / episode / video endpoints.
-- [ ] Scaffold `Miruro/` module and implement provider.
-- [ ] Build `./gradlew Miruro:make --no-daemon` and verify `Miruro/build/Miruro.cs3`.
+### [x] Miruro — https://www.miruro.tv
+- [x] Recon search / metadata / episode / video endpoints.
+- [x] Scaffold `Miruro/` module and implement provider.
+- [x] Build `./gradlew Miruro:make --no-daemon` and verify `Miruro/build/Miruro.cs3`.
 - [ ] README row + commit.
+- Runtime verification still pending; stream requires Referer: https://strm.cx/ and Origin: https://strm.cx (m3u8 returns 403 with Referer or UA alone).
 
 ### [ ] ReAnime — https://reanime.cz
 - [ ] Recon search / metadata / episode / video endpoints.
