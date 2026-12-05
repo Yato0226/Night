@@ -2,12 +2,11 @@ package com.animepahe
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.view.ViewGroup
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.FrameLayout
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.registerKotlinModule
+import com.lagradost.api.Log
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.network.WebViewResolver
 import com.lagradost.cloudstream3.utils.ExtractorLink
@@ -60,15 +59,14 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
 
     private suspend fun newWebView(): WebView? = withContext(Dispatchers.Main) {
         try {
-            val act = plugin?.activity ?: return@withContext null
-            val wv = WebView(act)
+            // Plugin tests load plugins with a plain Context, no Activity. CloudStream's
+            // own WebViewResolver also builds a detached WebView from getContext().
+            val ctx = plugin?.activity?.applicationContext ?: context
+            val wv = WebView(ctx)
             wv.settings.javaScriptEnabled = true
             wv.settings.domStorageEnabled = true
             // Cloudflare expects the device's default WebView UA; a custom one breaks the solve.
             wv.webViewClient = WebViewClient()
-            val holder = FrameLayout(act).apply { alpha = 0f }
-            act.addContentView(holder, FrameLayout.LayoutParams(1, 1))
-            holder.addView(wv, FrameLayout.LayoutParams(1, 1))
             wv.loadUrl(mainUrl)
             webView = wv
             wv
@@ -80,7 +78,6 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
     private suspend fun dropWebView() = withContext(Dispatchers.Main) {
         webView?.let { wv ->
             runCatching {
-                (wv.parent as? ViewGroup)?.removeView(wv)
                 wv.stopLoading()
                 wv.destroy()
             }
@@ -148,13 +145,19 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
             // Existing WebView: quick health check. Fresh one: let the challenge finish.
             if (wv == null || !waitClear(wv, if (attempt == 0) 2_000L else 25_000L)) {
                 wv = newWebView()
-                if (wv == null || !waitClear(wv, 40_000L)) {
+                if (wv == null) {
+                    Log.i("AnimePahe", "No WebView context for $path")
+                    continue
+                }
+                if (!waitClear(wv, 40_000L)) {
+                    Log.i("AnimePahe", "Cloudflare did not clear for $path")
                     dropWebView()
                     continue
                 }
             }
             val body = xhr(wv, path)
             if (body != null) return body
+            Log.i("AnimePahe", "XHR failed for $path")
             dropWebView() // challenge likely renewed — start a clean session next attempt
         }
         null
