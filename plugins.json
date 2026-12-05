@@ -1,0 +1,81 @@
+[
+    {
+        "fileHash": "sha256-0bb985763ef11aa53bc46b23cbc6732e8a4592cd98488b0bf72b697068f114dd",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/Yato0226/Night",
+        "fileSize": 37768,
+        "status": 1,
+        "language": "en",
+        "authors": [
+            "Yato0226"
+        ],
+        "tvTypes": [
+            "Anime"
+        ],
+        "version": 12,
+        "internalName": "AnimePahe",
+        "description": "AnimePahe - Stream Anime v12",
+        "url": "https://raw.githubusercontent.com/Yato0226/Night/builds/AnimePahe.cs3",
+        "name": "AnimePahe"
+    },
+    {
+        "fileHash": "sha256-1a31e34cd03047be8e51da166a7629b88cadea89472d1353b8091486b1c4d528",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/Yato0226/Night",
+        "fileSize": 38667,
+        "status": 1,
+        "language": "en",
+        "authors": [
+            "Yato0226"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 2,
+        "internalName": "CinemaBZ",
+        "description": "CinemaBZ - Stream Movies & TV Shows v2",
+        "url": "https://raw.githubusercontent.com/Yato0226/Night/builds/CinemaBZ.cs3",
+        "name": "CinemaBZ"
+    },
+    {
+        "iconUrl": "https://upload.wikimedia.org/wikipedia/commons/2/2f/Korduene_Logo.png",
+        "fileHash": "sha256-377296deba73279e7b03f59999cf2867a07f8d5ad602665ca4bca65338bc5f42",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/Yato0226/Night",
+        "fileSize": 7366,
+        "status": 1,
+        "language": "en",
+        "authors": [
+            "Cloudburst",
+            "Luna712"
+        ],
+        "tvTypes": [
+            "Movie"
+        ],
+        "version": 1,
+        "internalName": "ExampleProvider",
+        "description": "Lorem ipsum",
+        "url": "https://raw.githubusercontent.com/Yato0226/Night/builds/ExampleProvider.cs3",
+        "name": "ExampleProvider"
+    },
+    {
+        "fileHash": "sha256-63a09fe27fba23fb33f5de273802ae2eb02b217730bec4dc28a2562b06b1c4a6",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/Yato0226/Night",
+        "fileSize": 21182,
+        "status": 1,
+        "language": "en",
+        "authors": [
+            "Yato0226"
+        ],
+        "tvTypes": [
+            "Anime"
+        ],
+        "version": 1,
+        "internalName": "Miruro",
+        "description": "Miruro - Stream Anime v1",
+        "url": "https://raw.githubusercontent.com/Yato0226/Night/builds/Miruro.cs3",
+        "name": "Miruro"
+    }
+]
