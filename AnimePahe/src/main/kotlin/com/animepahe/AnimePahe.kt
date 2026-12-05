@@ -67,31 +67,51 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
         }
     }
 
+    private fun clearStaleCfCookies() {
+        runCatching {
+            val cm = CookieManager.getInstance()
+            listOf(mainUrl, mainUrl.replace("://", "://.")).forEach { url ->
+                cm.setCookie(url, "cf_clearance=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT")
+                cm.setCookie(url, "__cf_bm=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT")
+            }
+        }
+    }
+
     private suspend fun newWebView(): WebView? = withContext(Dispatchers.Main) {
         try {
             // Plugin tests load plugins with a plain Context, no Activity. CloudStream's
             // own WebViewResolver also builds a detached WebView from getContext().
             val act = plugin?.activity
             val ctx = act?.applicationContext ?: context
+            clearStaleCfCookies()
             val wv = WebView(ctx)
             wv.settings.javaScriptEnabled = true
             wv.settings.domStorageEnabled = true
             // Cloudflare expects the device's default WebView UA; a custom one breaks the solve.
             wv.webViewClient = WebViewClient()
+            runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true) }
             if (act != null) {
-                // Turnstile wants a rendered widget (~300x65); alpha 0 keeps it invisible.
+                // Turnstile needs a real viewport, not a 300x65 sliver; alpha 0 hides it.
                 try {
                     val holder = FrameLayout(ctx)
+                    val lp = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
                     holder.alpha = 0f
-                    holder.addView(wv, FrameLayout.LayoutParams(300, 65))
+                    holder.isClickable = false
+                    holder.isFocusable = false
+                    wv.isClickable = false
+                    wv.isFocusable = false
+                    holder.addView(wv, lp)
                     webHolder = holder
-                    act.addContentView(holder, FrameLayout.LayoutParams(300, 65))
-                    Log.i("AnimePahe", "WebView attached invisibly for CF solve")
+                    act.addContentView(holder, lp)
+                    Log.i("AnimePahe", "WebView attached invisibly for CF solve; clearance_before=${hasCfClearance()}")
                 } catch (e: Throwable) {
                     Log.i("AnimePahe", "WebView attach failed: ${e.message}")
                 }
             } else {
-                Log.i("AnimePahe", "No Activity; WebView detached for CF solve")
+                Log.i("AnimePahe", "No Activity; WebView detached for CF solve; clearance_before=${hasCfClearance()}")
             }
             wv.loadUrl(mainUrl)
             webView = wv
