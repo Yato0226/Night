@@ -3,6 +3,6 @@
   "description": "CloudStream plugin repository",
   "manifestVersion": 1,
   "pluginLists": [
-    "https://raw.githubusercontent.com/Yato0226/Night/refs/heads/builds/plugins.json"
+    "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-v6/plugins.json"
   ]
 }
