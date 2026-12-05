@@ -1,6 +1,6 @@
 # Night — TODO
 
-> Versioning: each plugin change increments the integer `version` in that module's `build.gradle.kts` by 1 (1 -> 2 -> 3), mirrored in `description`. CloudStream auto-updates when the integer increases. This supersedes the earlier rejected 101/103 encoding. Current: AnimePahe v4, CinemaBZ v2. ExampleProvider template stays at 1.
+> Versioning: each plugin change increments the integer `version` in that module's `build.gradle.kts` by 1 (1 -> 2 -> 3), mirrored in `description`. CloudStream auto-updates when the integer increases. This supersedes the earlier rejected 101/103 encoding. Current: AnimePahe v5, CinemaBZ v2. ExampleProvider template stays at 1.
 
 CloudStream3 plugin repo. Each new site = one module cloned from `ExampleProvider/` (see `CinemaBZ/` and `AnimePahe/` for full providers: `build.gradle.kts`, `AndroidManifest.xml`, `*Plugin.kt` registration, provider implementation). `settings.gradle.kts` auto-includes any directory with a `build.gradle.kts`.
 
@@ -18,7 +18,7 @@ CloudStream3 plugin repo. Each new site = one module cloned from `ExampleProvide
 ### [x] AnimePahe — https://animepahe.pw
 - [x] Recon: `/api?m=search&q=`, `/api?m=release&id=&sort=episode_asc&page=`, `/anime/{session}`, `/play/{session}/{episode}`; kwik host is separately CF-protected.
 - [x] Scaffold + implement provider.
-- [x] CF handling v4: one persistent, invisible WebView owns the CF session; all `animepahe.pw` traffic is same-origin JS XHR from that WebView (no OkHttp, no cookie replay, no dialog, default WebView UA). WebView is built from the provider `context` (not `plugin.activity`) and left unattached, matching CloudStream's own `WebViewResolver`; plugin tests have no Activity. `WebViewResolver(userAgent = null, useOkhttp = false)` only for kwik media. `AnimePaheCfDialog.kt` removed. Cookie replay was proven unworkable: `cf_clearance` is TLS/HTTP2-fingerprint bound as well as cookie+UA bound.
+- [x] CF handling v5: one persistent, invisible WebView owns the CF session; all `animepahe.pw` traffic is same-origin JS XHR from that WebView (no OkHttp, no cookie replay, no dialog, default WebView UA). WebView is built from the provider `context` (not `plugin.activity`) and left unattached, matching CloudStream's own `WebViewResolver`; plugin tests have no Activity. `WebViewResolver(userAgent = null, useOkhttp = false)` only for kwik media. `AnimePaheCfDialog.kt` removed. Cookie replay was proven unworkable: `cf_clearance` is TLS/HTTP2-fingerprint bound as well as cookie+UA bound.
 - [x] Build: `./gradlew AnimePahe:make --no-daemon` → BUILD SUCCESSFUL; artifact `AnimePahe/build/AnimePahe.cs3` (2026-12-06). D8 Kotlin-metadata warnings are pre-existing toolchain noise, not errors.
 - [x] Earlier commits: `ad93ee5` (provider), `0aba923` (CI SDK fix), `6fc713b` (cookie replay), `a76086c` (hidden WebView), `358d547` (persistent session), `d63f970`, `7c07236`. v3 replaces those CF paths; changes are uncommitted in the working tree.
 - [ ] Runtime verification inside CloudStream (not yet done).

@@ -44,8 +44,14 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
     private var webView: WebView? = null
     private val sessionLock = Mutex()
 
-    private fun isChallenge(body: String): Boolean =
-        body.contains("Just a moment") || body.contains("cf-chl") || body.contains("cf-browser-verification")
+    private fun isChallenge(body: String): Boolean {
+        val b = body.lowercase()
+        return listOf(
+            "just a moment", "checking your browser", "cf-chl",
+            "cf-browser-verification", "enable javascript and cookies",
+            "attention required", "ray id", "cloudflare"
+        ).any { b.contains(it) }
+    }
 
     private suspend fun eval(wv: WebView, js: String): String? = withContext(Dispatchers.Main) {
         suspendCancellableCoroutine { cont ->
@@ -128,7 +134,14 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
                     val o = JSONObject(raw)
                     val status = o.optInt("s", 0)
                     val body = o.optString("b", "")
-                    if (status in 200..299 && !isChallenge(body)) result = body
+                    val shaped = if (path.startsWith("/api")) {
+                        val t = body.trimStart()
+                        t.startsWith("{") || t.startsWith("[")
+                    } else {
+                        body.contains("<")
+                    }
+                    if (status in 200..299 && shaped && !isChallenge(body)) result = body
+                    else Log.i("AnimePahe", "Rejected $path status=$status prefix=${body.take(160)}")
                 } catch (_: Exception) {
                 }
                 break
@@ -167,7 +180,8 @@ class AnimePahe(val context: Context, val prefs: SharedPreferences) : MainAPI() 
         val body = cfGet("/api?m=search&q=${URLEncoder.encode(query, "UTF-8")}") ?: return emptyList()
         val parsed = try {
             ObjectMapper().registerKotlinModule().readValue(body, AnimePaheSearchResponse::class.java)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.i("AnimePahe", "Parse failed for search: ${e.message} body=${body.take(200)}")
             null
         } ?: return emptyList()
         return parsed.data?.mapNotNull { a ->
