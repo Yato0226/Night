@@ -526,14 +526,20 @@ class CinemaBZ : MainAPI() {
 
         runCatching {
             val subPath = if (isTv) "tv/$tmdbId/$season/$episode" else "movie/$tmdbId"
-            for (ext in listOf(".vtt", ".srt")) {
-                try {
-                    val subUrl = "https://rezesubs.com/data/subs/$subPath$ext"
-                    val resp = app.get(subUrl, referer = mainUrl)
-                    if (resp.isSuccessful) {
-                        subtitleCallback.invoke(newSubtitleFile("English", subUrl))
-                    }
-                } catch (_: Exception) {}
+            val manifestUrl = "https://rezesubs.com/data/subs/$subPath"
+            val subs = JSONObject(app.get(manifestUrl, referer = mainUrl).text).optJSONArray("subtitles")
+                ?: return@runCatching
+            for (i in 0 until subs.length()) {
+                val sub = subs.optJSONObject(i) ?: continue
+                if (!sub.optString("lang").equals("english", ignoreCase = true)) continue
+                val path = sub.optString("url")
+                if (path.isBlank()) continue
+                val subUrl = if (path.startsWith("http")) path else "https://rezesubs.com$path"
+                subtitleCallback.invoke(newSubtitleFile("English", subUrl) {
+                    this.headers = mapOf("Referer" to mainUrl, "Origin" to mainUrl)
+                })
+                Log.i("CinemaBZ", "Subtitle: $subUrl")
+                break
             }
         }
 

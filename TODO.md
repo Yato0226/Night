@@ -1,6 +1,6 @@
 # Night — TODO
 
-> Versioning: each plugin change increments the integer `version` in that module's `build.gradle.kts` by 1 (1 -> 2 -> 3), mirrored in `description`. CloudStream auto-updates when the integer increases. This supersedes the earlier rejected 101/103 encoding. Current: AnimePahe v12, CinemaBZ v4, Miruro v2. ExampleProvider template stays at 1.
+> Versioning: each plugin change increments the integer `version` in that module's `build.gradle.kts` by 1 (1 -> 2 -> 3), mirrored in `description`. CloudStream auto-updates when the integer increases. This supersedes the earlier rejected 101/103 encoding. Current: AnimePahe v12, CinemaBZ v5, Miruro v2. ExampleProvider template stays at 1.
 
 CloudStream3 plugin repo. Each new site = one module cloned from `ExampleProvider/` (see `CinemaBZ/` and `AnimePahe/` for full providers: `build.gradle.kts`, `AndroidManifest.xml`, `*Plugin.kt` registration, provider implementation). `settings.gradle.kts` auto-includes any directory with a `build.gradle.kts`.
 
@@ -85,6 +85,8 @@ Not applied (optional): `dcloud` / `cookiebakers` stream servers now in the site
 CinemaBZ v3: live player uses `ngcloud` (not in static JS server set); add it first to `getStreamUrl` server list. Verified `/api/ngcloud/tv/62560/1/1` 200 → XOR decrypt → `planetaryodyssey.xyz/.../bigtits.m3u8` 200 `#EXTM3U`. Static `dcloud` CDN is systemically 502. Publishing tag `builds-cinemabz-v3`.
 
 CinemaBZ v4: player got 403 on the decrypted m3u8 because it sent only `Referer`. Fresh-URL matrix: no headers 403, Referer cinema.army 403, `Origin: https://cinema.army` 200 on both master and variant. Set `headers = mapOf("Origin" to mainUrl)` on the extractor. Publishing tag `builds-cinemabz-v4`.
+
+CinemaBZ v5: subtitles were missing because the plugin probed `/data/subs/<path>.vtt|.srt`, which returns `400 bad season/episode`. Current rezesubs flow is a JSON manifest at `/data/subs/<path>` whose `subtitles[]` entries carry hashed `/subs/...` URLs; select the first `english` entry and pass `newSubtitleFile` with both `Referer` and `Origin` = `https://cinema.army`. Publishing tag `builds-cinemabz-v5`.
 
 ## Close-out (after every extension is built)
 
