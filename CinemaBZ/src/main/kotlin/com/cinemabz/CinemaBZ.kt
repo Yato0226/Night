@@ -491,6 +491,8 @@ class CinemaBZ : MainAPI() {
             callback.invoke(
                 newExtractorLink(name, name, streamUrl, ExtractorLinkType.M3U8) {
                     this.referer = mainUrl
+                    // planetaryodyssey gate requires Origin on every manifest/segment request.
+                    this.headers = mapOf("Origin" to mainUrl)
                 }
             )
         } else {
