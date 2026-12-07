@@ -1,7 +1,7 @@
-version = 2
+version = 3
 
 cloudstream {
-    description = "CinemaBZ - Stream Movies & TV Shows v2"
+    description = "CinemaBZ - Stream Movies & TV Shows v3"
     authors = listOf("Yato0226")
     status = 1
     tvTypes = listOf("Movie", "TvSeries")

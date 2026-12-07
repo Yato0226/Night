@@ -255,7 +255,8 @@ class CinemaBZ : MainAPI() {
         )
         val path = if (mediaType == "tv") "tv/$tmdbId/$season/$episode" else "movie/$tmdbId"
 
-        for (server in listOf("tcloud", "ipcloud")) {
+        // Live player uses ngcloud; static dcloud CDN is down.
+        for (server in listOf("ngcloud", "tcloud", "ipcloud")) {
             try {
                 val url = "$mainUrl/api/$server/$path"
                 Log.i("CinemaBZ", "HMAC request: $url")

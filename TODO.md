@@ -1,6 +1,6 @@
 # Night — TODO
 
-> Versioning: each plugin change increments the integer `version` in that module's `build.gradle.kts` by 1 (1 -> 2 -> 3), mirrored in `description`. CloudStream auto-updates when the integer increases. This supersedes the earlier rejected 101/103 encoding. Current: AnimePahe v12, CinemaBZ v2, Miruro v2. ExampleProvider template stays at 1.
+> Versioning: each plugin change increments the integer `version` in that module's `build.gradle.kts` by 1 (1 -> 2 -> 3), mirrored in `description`. CloudStream auto-updates when the integer increases. This supersedes the earlier rejected 101/103 encoding. Current: AnimePahe v12, CinemaBZ v3, Miruro v2. ExampleProvider template stays at 1.
 
 CloudStream3 plugin repo. Each new site = one module cloned from `ExampleProvider/` (see `CinemaBZ/` and `AnimePahe/` for full providers: `build.gradle.kts`, `AndroidManifest.xml`, `*Plugin.kt` registration, provider implementation). `settings.gradle.kts` auto-includes any directory with a `build.gradle.kts`.
 
@@ -81,6 +81,8 @@ Scope confirmed: only `mainUrl` and the README link reference the old domain. Pl
 - [x] Commit `64ab835` — "Point CinemaBZ at cinema.army and update subtitle host".
 
 Not applied (optional): `dcloud` / `cookiebakers` stream servers now in the site's JS; dead speedrace fallback left in place (embed fallbacks still work, videasy is `.net` now).
+
+CinemaBZ v3: live player uses `ngcloud` (not in static JS server set); add it first to `getStreamUrl` server list. Verified `/api/ngcloud/tv/62560/1/1` 200 → XOR decrypt → `planetaryodyssey.xyz/.../bigtits.m3u8` 200 `#EXTM3U`. Static `dcloud` CDN is systemically 502. Publishing tag `builds-cinemabz-v3`.
 
 ## Close-out (after every extension is built)
 
