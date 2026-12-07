@@ -1,6 +1,6 @@
 # Night — TODO
 
-> Versioning: each plugin change increments the integer `version` in that module's `build.gradle.kts` by 1 (1 -> 2 -> 3), mirrored in `description`. CloudStream auto-updates when the integer increases. This supersedes the earlier rejected 101/103 encoding. Current: AnimePahe v12, CinemaBZ v6, Miruro v2. ExampleProvider template stays at 1.
+> Versioning: each plugin change increments the integer `version` in that module's `build.gradle.kts` by 1 (1 -> 2 -> 3), mirrored in `description`. CloudStream auto-updates when the integer increases. This supersedes the earlier rejected 101/103 encoding. Current: AnimePahe v12, CinemaBZ v7, Miruro v2. ExampleProvider template stays at 1.
 
 CloudStream3 plugin repo. Each new site = one module cloned from `ExampleProvider/` (see `CinemaBZ/` and `AnimePahe/` for full providers: `build.gradle.kts`, `AndroidManifest.xml`, `*Plugin.kt` registration, provider implementation). `settings.gradle.kts` auto-includes any directory with a `build.gradle.kts`.
 
@@ -89,6 +89,7 @@ CinemaBZ v4: player got 403 on the decrypted m3u8 because it sent only `Referer`
 CinemaBZ v5: subtitles were missing because the plugin probed `/data/subs/<path>.vtt|.srt`, which returns `400 bad season/episode`. Current rezesubs flow is a JSON manifest at `/data/subs/<path>` whose `subtitles[]` entries carry hashed `/subs/...` URLs; select the first `english` entry and pass `newSubtitleFile` with both `Referer` and `Origin` = `https://cinema.army`. Publishing tag `builds-cinemabz-v5`.
 
 CinemaBZ v6: v5 emitted only one English track while the browser showed 10+ subtitle options. Mr. Robot S1E1 (TMDB 62560) manifest has 203 tracks across 31 languages. Emit one track per distinct manifest `lang` (first entry wins) instead of only English; keep both headers. Publishing tag `builds-cinemabz-v6`.
+CinemaBZ v7: user only needs English subtitles, but wants every English variant the manifest lists. Filter to `lang == english` and emit all of them with numbered labels (`English 1`, `English 2`, ...) plus the proven headers; keep the JSON-manifest discovery. Publishing tag `builds-cinemabz-v7`.
 
 ## Close-out (after every extension is built)
 
