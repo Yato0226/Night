@@ -141,11 +141,16 @@ class Miruro(val context: Context) : MainAPI() {
 
     private suspend fun navigate(path: String, readyJs: String, timeoutMs: Long): String? {
         val wv = ensureWebView() ?: return null
+        // The previous query's DOM still answers readyJs until the new document commits.
+        val wrapped = """(function(){
+            if ((location.pathname + location.search) !== ${JSONObject.quote(path)}) return '';
+            return ($readyJs);
+        })()"""
         withContext(Dispatchers.Main) { wv.loadUrl(mainUrl + path) }
         Log.i("Miruro", "navigate $path")
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
-            val res = eval(wv, readyJs)
+            val res = eval(wv, wrapped)
             if (!res.isNullOrBlank() && res != "null" && res != "undefined" && res != "\"\"") {
                 return res
             }
@@ -169,7 +174,7 @@ class Miruro(val context: Context) : MainAPI() {
                 var p=img?img.getAttribute('src')||'':'';
                 out.push({u:u,t:t,p:p});
             });
-            return JSON.stringify(out);
+            return out.length ? JSON.stringify(out) : '';
         })()"""
         val raw = navigate(path, "(${js.replace("\n", " ")})", 30_000L) ?: return emptyList()
         // evaluateJavascript returns a JSON-encoded string for a JS string result; unwrap once.

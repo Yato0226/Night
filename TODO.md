@@ -1,6 +1,6 @@
 # Night — TODO
 
-> Versioning: each plugin change increments the integer `version` in that module's `build.gradle.kts` by 1 (1 -> 2 -> 3), mirrored in `description`. CloudStream auto-updates when the integer increases. This supersedes the earlier rejected 101/103 encoding. Current: AnimePahe v12, CinemaBZ v2. ExampleProvider template stays at 1.
+> Versioning: each plugin change increments the integer `version` in that module's `build.gradle.kts` by 1 (1 -> 2 -> 3), mirrored in `description`. CloudStream auto-updates when the integer increases. This supersedes the earlier rejected 101/103 encoding. Current: AnimePahe v12, CinemaBZ v2, Miruro v2. ExampleProvider template stays at 1.
 
 CloudStream3 plugin repo. Each new site = one module cloned from `ExampleProvider/` (see `CinemaBZ/` and `AnimePahe/` for full providers: `build.gradle.kts`, `AndroidManifest.xml`, `*Plugin.kt` registration, provider implementation). `settings.gradle.kts` auto-includes any directory with a `build.gradle.kts`.
 
@@ -35,6 +35,7 @@ CloudStream3 plugin repo. Each new site = one module cloned from `ExampleProvide
 - [x] Recon search / metadata / episode / video endpoints.
 - [x] Scaffold `Miruro/` module and implement provider.
 - [x] Build `./gradlew Miruro:make --no-daemon` and verify `Miruro/build/Miruro.cs3`.
+- [x] Miruro v2: navigate waits for the requested URL before reading the DOM; search no longer returns the previous query's cards.
 - [ ] README row + commit.
 - Runtime verification still pending; stream requires Referer: https://strm.cx/ and Origin: https://strm.cx (m3u8 returns 403 with Referer or UA alone).
 

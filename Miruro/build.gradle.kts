@@ -1,7 +1,7 @@
-version = 1
+version = 2
 
 cloudstream {
-    description = "Miruro - Stream Anime v1"
+    description = "Miruro - Stream Anime v2"
     authors = listOf("Yato0226")
     status = 1
     tvTypes = listOf("Anime")
