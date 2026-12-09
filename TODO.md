@@ -46,7 +46,7 @@ CloudStream3 plugin repo. Each new site = one module cloned from `ExampleProvide
 - [x] Scaffold `Aether/` module + implement provider (plain HTTP, no WebView; `hasMainPage = false` because no home feed endpoint was verified).
 - [x] Build `./gradlew Aether:make --no-daemon` → BUILD SUCCESSFUL; `Aether/build/Aether.cs3` sha256 `3045f370b8f44ee90f4e5a57d711da0b6a5572ebc1e4f19818f4b64d75aed902`.
 - [x] Publish: master `806d750b4f77a232c2eedcb0095ae04e7f77b57e`, builds + tag `builds-aether-v1` = `f51445c2732434110db9838a8eab051f5b20a71b`; raw repo.json/plugins.json/Aether.cs3 all HTTP 200, remote cs3 sha256 matches local `3045f370...` and plugins.json has 5 entries on the immutable tag.
-- [ ] README row + runtime verification in CloudStream.
+- [x] README row + runtime verification in CloudStream: Resident Evil 2026 (`movie/1423191`) played in the real app with the verified HLS manifest and two English VTT tracks; position 36.2 min confirmed. The stop at exit was the known ExoPlayer/Waydroid `surfaceDestroyed` race after `popFragment`, not a stream error — no `InvalidResponseCodeException` or 403/404 in the log, and curl still returns 200 for the manifest with `Referer: https://aether.st/` (404 without). Plugin tester `tv/45013` failure was the provider returning 404 `{"error":"episode stream not found"}`; `loadLinks()` correctly returned false rather than faking a link.
 - Recon artifacts: `.night-recon/aether/DIGEST.md`.
 
 ### [ ] ReAnime — https://reanime.cz
