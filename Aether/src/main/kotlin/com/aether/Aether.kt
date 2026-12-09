@@ -96,14 +96,30 @@ class Aether : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val (type, id, season, episode) = parseData(data)
-        val streamBase = "https://gh.raccoonunbutteredbagel.zip/$type/$id" + if (type == "tv") "/$season/$episode" else ""
-        val streamJson = runCatching { app.get(streamBase, referer = "https://aether.st/").text }.getOrNull()
-        val streamUrl = streamJson?.let { runCatching { JSONObject(it).optString("url") }.getOrNull() }
-        if (streamUrl.isNullOrBlank() || JSONObject(streamJson ?: "{}").has("error")) return false
+        val paths = if (type == "tv") {
+            listOf("/tv/$id/$season/$episode", "/show/$id/$season/$episode")
+        } else {
+            listOf("/movie/$id", "/show/$id")
+        }
+        val hosts = listOf("gh", "lil", "lul", "meridian", "rock")
+        val base = "raccoonunbutteredbagel.zip"
+        var streamUrl: String? = null
+        outer@ for (host in hosts) {
+            for (path in paths) {
+                val url = "https://$host.$base$path"
+                val body = runCatching { app.get(url, referer = "https://aether.st/").text }.getOrNull() ?: continue
+                val jo = runCatching { JSONObject(body) }.getOrNull() ?: continue
+                if (jo.has("error")) continue
+                val u = jo.optString("url").ifBlank { jo.optString("stream") }
+                if (u.isNotBlank()) { streamUrl = u; break@outer }
+            }
+        }
+        if (streamUrl.isNullOrBlank()) return false
 
+        // Origin: https://cinema.army is required by planetaryodyssey.xyz or it 403s.
         callback(newExtractorLink(name, name, streamUrl, ExtractorLinkType.M3U8) {
             referer = "https://aether.st/"
-            headers = mapOf("Referer" to "https://aether.st/")
+            headers = mapOf("Referer" to "https://aether.st/", "Origin" to "https://cinema.army")
         })
 
         runCatching {
