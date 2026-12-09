@@ -39,6 +39,15 @@ CloudStream3 plugin repo. Each new site = one module cloned from `ExampleProvide
 - [ ] README row + commit.
 - Runtime verification still pending; stream requires Referer: https://strm.cx/ and Origin: https://strm.cx (m3u8 returns 403 with Referer or UA alone).
 
+### [ ] Aether — https://aether.st
+- [x] Recon: SPA assets on `cdn.jsdelivr.net/gh/elusvian/aether-release@main`; search/details via TMDB with the public read JWT baked into the bundle (`Authorization: Bearer`, `accept: application/json`); `search/multi`, `/movie/{id}`, `/tv/{id}`, `/tv/{id}/season/{n}` verified 200.
+- [x] Playback: provider `https://gh.raccoonunbutteredbagel.zip/{tv|movie}/{id}[/{season}/{episode}]` with `Referer: https://aether.st/` → JSON `.url`. Verified live HLS master + variant playlists + `video/MP2T` segment for Stranger Things S1E1; no `Referer` → 404 on every stream request. No Turnstile/X-Token on this provider. Breaking Bad S1E1 provider URL is NXDOMAIN — provider data is stale for some titles, so no cosmetic fallback.
+- [x] Subtitles: `https://sub.vdrk.site/v1/{tv|movie}/{id}[/{season}/{episode}]` → array of `{label, file}`; `file` VTTs return 200 with no headers. Emit all labels containing "English", numbered.
+- [x] Scaffold `Aether/` module + implement provider (plain HTTP, no WebView; `hasMainPage = false` because no home feed endpoint was verified).
+- [x] Build `./gradlew Aether:make --no-daemon` → BUILD SUCCESSFUL; `Aether/build/Aether.cs3` sha256 `3045f370b8f44ee90f4e5a57d711da0b6a5572ebc1e4f19818f4b64d75aed902`.
+- [ ] README row + commit + publish; verify in CloudStream.
+- Recon artifacts: `.night-recon/aether/DIGEST.md`.
+
 ### [ ] ReAnime — https://reanime.cz
 - [ ] Recon search / metadata / episode / video endpoints.
 - [ ] Scaffold `ReAnime/` module and implement provider.
