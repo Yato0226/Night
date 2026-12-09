@@ -101,26 +101,30 @@ class Aether : MainAPI() {
         } else {
             listOf("/movie/$id", "/show/$id")
         }
-        val hosts = listOf("gh", "lil", "lul", "meridian", "rock")
+        val hosts = listOf("rock", "gh", "lil", "lul", "meridian")
         val base = "raccoonunbutteredbagel.zip"
-        var streamUrl: String? = null
-        outer@ for (host in hosts) {
+        val collected = mutableListOf<Pair<String, String>>()
+        for (host in hosts) {
             for (path in paths) {
                 val url = "https://$host.$base$path"
                 val body = runCatching { app.get(url, referer = "https://aether.st/").text }.getOrNull() ?: continue
                 val jo = runCatching { JSONObject(body) }.getOrNull() ?: continue
                 if (jo.has("error")) continue
                 val u = jo.optString("url").ifBlank { jo.optString("stream") }
-                if (u.isNotBlank()) { streamUrl = u; break@outer }
+                if (u.isNotBlank()) { collected.add(host to u); break }
             }
         }
-        if (streamUrl.isNullOrBlank()) return false
+        if (collected.isEmpty()) return false
 
-        // Origin: https://cinema.army is required by planetaryodyssey.xyz or it 403s.
-        callback(newExtractorLink(name, name, streamUrl, ExtractorLinkType.M3U8) {
-            referer = "https://aether.st/"
-            headers = mapOf("Referer" to "https://aether.st/", "Origin" to "https://cinema.army")
-        })
+        val multi = collected.size > 1
+        for ((host, streamUrl) in collected) {
+            val linkName = if (multi) "Aether ($host)" else "Aether"
+            // Origin: https://cinema.army is required by planetaryodyssey.xyz or it 403s.
+            callback(newExtractorLink(name, linkName, streamUrl, ExtractorLinkType.M3U8) {
+                referer = "https://aether.st/"
+                headers = mapOf("Referer" to "https://aether.st/", "Origin" to "https://cinema.army")
+            })
+        }
 
         runCatching {
             val subBase = "https://sub.vdrk.site/v1/$type/$id" + if (type == "tv") "/$season/$episode" else ""
