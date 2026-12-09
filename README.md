@@ -8,6 +8,8 @@ CloudStream3 plugin repository.
 |--------|-------------|--------|
 | CinemaBZ | Movies & TV shows from [cinema.army](https://cinema.army) | ✅ Active |
 | AnimePahe | Anime from [animepahe.pw](https://animepahe.pw) | ✅ Active |
+| Miruro | Anime from [miruro.tv](https://www.miruro.tv) | ✅ Active |
+| Aether | Movies & TV shows from [aether.st](https://aether.st) | ✅ Active |
 
 ## Installation
 

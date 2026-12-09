@@ -45,7 +45,8 @@ CloudStream3 plugin repo. Each new site = one module cloned from `ExampleProvide
 - [x] Subtitles: `https://sub.vdrk.site/v1/{tv|movie}/{id}[/{season}/{episode}]` → array of `{label, file}`; `file` VTTs return 200 with no headers. Emit all labels containing "English", numbered.
 - [x] Scaffold `Aether/` module + implement provider (plain HTTP, no WebView; `hasMainPage = false` because no home feed endpoint was verified).
 - [x] Build `./gradlew Aether:make --no-daemon` → BUILD SUCCESSFUL; `Aether/build/Aether.cs3` sha256 `3045f370b8f44ee90f4e5a57d711da0b6a5572ebc1e4f19818f4b64d75aed902`.
-- [ ] README row + commit + publish; verify in CloudStream.
+- [x] Publish: master `806d750b4f77a232c2eedcb0095ae04e7f77b57e`, builds + tag `builds-aether-v1` = `f51445c2732434110db9838a8eab051f5b20a71b`; raw repo.json/plugins.json/Aether.cs3 all HTTP 200, remote cs3 sha256 matches local `3045f370...` and plugins.json has 5 entries on the immutable tag.
+- [ ] README row + runtime verification in CloudStream.
 - Recon artifacts: `.night-recon/aether/DIGEST.md`.
 
 ### [ ] ReAnime — https://reanime.cz
