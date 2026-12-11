@@ -479,6 +479,25 @@ class ReAnime : MainAPI() {
         return "data:application/vnd.apple.mpegurl;base64," + Base64.getEncoder().encodeToString(rewritten.toByteArray())
     }
 
+    fun pickDataLink(flixJson: String): String {
+        val flixObj = try { JSONObject(flixJson) } catch (_: Exception) { return "" }
+        // earlier fallbacks (old response shapes)
+        flixObj.optString("dataLink").takeIf { it.isNotBlank() }?.let { return it }
+        flixObj.optJSONObject("data")?.optString("dataLink")?.takeIf { it.isNotBlank() }?.let { return it }
+        val servers = flixObj.optJSONArray("servers") ?: return ""
+        var fallback = ""
+        for (i in 0 until servers.length()) {
+            val s = servers.optJSONObject(i) ?: continue
+            val link = s.optString("dataLink")
+            if (link.isBlank()) continue
+            if (fallback.isBlank()) fallback = link
+            val hardsub = s.optBoolean("hardsub", false)
+            val dataType = s.optString("dataType")
+            if (dataType == "sub" && !hardsub) return link
+        }
+        return fallback
+    }
+
     override suspend fun loadLinks(data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit): Boolean {
         val epNum = Regex("""#ep=(\d+)""").find(data)?.groupValues?.get(1)?.toIntOrNull() ?: 1
         val anilist = Regex("""anilist=([^&#]+)""").find(data)?.groupValues?.get(1) ?: ""
@@ -494,7 +513,7 @@ class ReAnime : MainAPI() {
         val flixUrl = api("/api/flix/$ail/$epNum")
         val flixTxt = getText(flixUrl) ?: return false
         val flixObj = try { JSONObject(flixTxt) } catch (_: Exception) { return false }
-        val dataLink = flixObj.optString("dataLink").ifBlank { flixObj.optJSONObject("data")?.optString("dataLink") ?: "" }
+        val dataLink = pickDataLink(flixTxt)
         if (dataLink.isBlank()) return false
         val embed = getText(dataLink, "https://reanime.cz/") ?: return false
         // fetch api json
