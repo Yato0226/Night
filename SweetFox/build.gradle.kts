@@ -1,7 +1,7 @@
-version = 3
+version = 4
 
 cloudstream {
-    description = "SweetFox - TMDB + vidqueen provider v3"
+    description = "SweetFox - TMDB + vidqueen provider v4"
     authors = listOf("Yato0226")
     status = 1
     tvTypes = listOf("Movie", "TvSeries")

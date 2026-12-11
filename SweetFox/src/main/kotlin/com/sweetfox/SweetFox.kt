@@ -4,6 +4,14 @@ import android.content.Context
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import com.lagradost.cloudstream3.network.WebViewResolver
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import java.net.URLEncoder
 
@@ -156,30 +164,51 @@ class SweetFox(val context: Context) : MainAPI() {
     }
 
     override suspend fun loadLinks(data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit): Boolean {
-        var emitted = false
+        // 4 concurrent WebViews: bounds peak memory while keeping all ten near-concurrent.
+        val gate = Semaphore(4)
+        val emitLock = Mutex()
         val seen = HashSet<String>()
-        for ((label, embed) in buildEmbedUrls(data)) {
-            val resolver = WebViewResolver(
-                interceptUrl = Regex("""(googlevideo\.com/videoplayback|.*\.(mp4|m3u8|mpd)(\?|$).*)"""),
-                userAgent = null,
-                useOkhttp = false,
-                timeout = 10_000L
-            )
-            val media = runCatching {
-                val (request, requests) = resolver.resolveUsingWebView(url = embed, referer = mainUrl)
-                (listOfNotNull(request) + requests).map { it.url.toString() }.firstOrNull {
-                    it.contains("videoplayback") || it.contains(".m3u8") || it.contains(".mpd") || it.contains(".mp4")
+        var emitted = false
+        coroutineScope {
+            buildEmbedUrls(data).map { (label, embed) ->
+                async {
+                    val childJob = coroutineContext[kotlinx.coroutines.Job]
+                    gate.withPermit {
+                        // Resolver owns its 10s timeout; 12s is a backstop only.
+                        runCatching {
+                            withTimeout(12_000L) {
+                                val resolver = WebViewResolver(
+                                    interceptUrl = Regex("""(googlevideo\.com/videoplayback|.*\.(mp4|m3u8|mpd)(\?|$).*)"""),
+                                    userAgent = null,
+                                    useOkhttp = false,
+                                    timeout = 10_000L
+                                )
+                                val (request, requests) = resolver.resolveUsingWebView(url = embed, referer = mainUrl)
+                                (listOfNotNull(request) + requests).map { it.url.toString() }.firstOrNull {
+                                    it.contains("videoplayback") || it.contains(".m3u8") || it.contains(".mpd") || it.contains(".mp4")
+                                }
+                            }
+                        }.getOrElse { e ->
+                            // A per-resolver timeout is a normal miss; real parent cancellation still propagates.
+                            if (e is kotlinx.coroutines.CancellationException && childJob?.isCancelled == true) throw e
+                            null
+                        }
+                    }?.let { media ->
+                        if (media.isBlank()) return@let
+                        emitLock.withLock {
+                            if (!seen.add(media)) return@withLock
+                            val origin = runCatching { java.net.URI(embed).let { "${it.scheme}://${it.authority}" } }.getOrDefault(mainUrl)
+                            val referer = if (label == "VidRift") embed else origin
+                            val type = if (media.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                            callback(newExtractorLink("$name ($label)", label, media, type) {
+                                this.referer = referer
+                                this.headers = mapOf("Referer" to referer, "Origin" to origin)
+                            })
+                            emitted = true
+                        }
+                    }
                 }
-            }.getOrNull()
-            if (media.isNullOrBlank() || !seen.add(media)) continue
-            val origin = runCatching { java.net.URI(embed).let { "${it.scheme}://${it.authority}" } }.getOrDefault(mainUrl)
-            val referer = if (label == "VidRift") embed else origin
-            val type = if (media.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-            callback(newExtractorLink("$name ($label)", label, media, type) {
-                this.referer = referer
-                this.headers = mapOf("Referer" to referer, "Origin" to origin)
-            })
-            emitted = true
+            }.awaitAll()
         }
         return emitted
     }
