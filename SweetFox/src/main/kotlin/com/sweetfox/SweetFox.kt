@@ -23,8 +23,18 @@ class SweetFox(val context: Context) : MainAPI() {
 
     companion object {
         private val QP = "?autoplay=true&chromecast=true&servericon=true&setting=true&pip=true&font=Roboto&fontcolor=ffffff&fontsize=20&opacity=0.5&primarycolor=ffffff&secondarycolor=0a0b0d&iconcolor=ffffff&skipintro=true&upnext=true&autonext=true"
+        fun normalizeData(raw: String, mainUrl: String): String {
+            var s = raw
+            if (s.startsWith(mainUrl)) s = s.substring(mainUrl.length)
+            return s.trimStart('/')
+        }
+        fun posterUrl(path: String?): String? {
+            val p = path?.trim()
+            if (p.isNullOrBlank() || p == "null") return null
+            return "https://image.tmdb.org/t/p/w500$p"
+        }
         fun buildEmbedUrl(data: String): String? {
-            val parts = data.split("/")
+            val parts = normalizeData(data, "").split("/").filter { it.isNotEmpty() }
             return when (parts.getOrNull(0)) {
                 "movie" -> parts.getOrNull(1)?.let { id -> "https://player.vidqueen.st/embed/movie/$id$QP" }
                 "tv" -> {
@@ -44,7 +54,7 @@ class SweetFox(val context: Context) : MainAPI() {
                 if (mt != "movie" && mt != "tv") continue
                 val id = o.optInt("id")
                 val title = o.optString("title").ifBlank { o.optString("name") }
-                val poster = o.optString("poster_path").takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w500$it" }
+                val poster = posterUrl(o.optString("poster_path"))
                 val yearStr = (o.optString("release_date").ifBlank { o.optString("first_air_date") }).take(4)
                 val year = yearStr.toIntOrNull()
                 out.add(SfItem(mt, id, title, poster, year))
@@ -55,7 +65,7 @@ class SweetFox(val context: Context) : MainAPI() {
         fun parseMovie(body: String): SfDetail {
             val o = JSONObject(body)
             val title = o.optString("title")
-            val poster = o.optString("poster_path").takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w500$it" }
+            val poster = posterUrl(o.optString("poster_path"))
             val plot = o.optString("overview")
             val year = o.optString("release_date").take(4).toIntOrNull()
             return SfDetail(title, poster, plot, year)
@@ -64,7 +74,7 @@ class SweetFox(val context: Context) : MainAPI() {
         fun parseTv(body: String): SfDetail {
             val o = JSONObject(body)
             val title = o.optString("name")
-            val poster = o.optString("poster_path").takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w500$it" }
+            val poster = posterUrl(o.optString("poster_path"))
             val plot = o.optString("overview")
             val year = o.optString("first_air_date").take(4).toIntOrNull()
             return SfDetail(title, poster, plot, year)
@@ -96,7 +106,8 @@ class SweetFox(val context: Context) : MainAPI() {
     }
 
     override suspend fun load(url: String): LoadResponse {
-        val parts = url.split("/")
+        val data = normalizeData(url, mainUrl)
+        val parts = data.split("/")
         val type = parts.getOrNull(0)
         val id = parts.getOrNull(1)
         if (type == "movie" && id != null) {
