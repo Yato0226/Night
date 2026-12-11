@@ -1,99 +1,99 @@
 [
-    {
-        "fileHash": "sha256-e9bcd8ccdaa6cb02827b16dccb531c24db053a931723b918a9d6f349cfa217d3",
-        "apiVersion": 1,
-        "repositoryUrl": "https://github.com/Yato0226/Night",
-        "fileSize": 20238,
-        "status": 1,
-        "language": "en",
-        "authors": [
-            "Yato0226"
-        ],
-        "tvTypes": [
-            "Movie",
-            "TvSeries"
-        ],
-        "version": 4,
-        "internalName": "Aether",
-        "description": "Aether - Stream Movies & TV v4",
-        "url": "https://raw.githubusercontent.com/Yato0226/Night/builds/Aether.cs3",
-        "name": "Aether"
-    },
-    {
-        "fileHash": "sha256-29f617f595664b675d306abc704c5c3bb55cd1d3d4b5fbed31c5e427025de4f4",
-        "apiVersion": 1,
-        "repositoryUrl": "https://github.com/Yato0226/Night",
-        "fileSize": 37768,
-        "status": 1,
-        "language": "en",
-        "authors": [
-            "Yato0226"
-        ],
-        "tvTypes": [
-            "Anime"
-        ],
-        "version": 12,
-        "internalName": "AnimePahe",
-        "description": "AnimePahe - Stream Anime v12",
-        "url": "https://raw.githubusercontent.com/Yato0226/Night/builds/AnimePahe.cs3",
-        "name": "AnimePahe"
-    },
-    {
-        "fileHash": "sha256-9319b47629b977e7da59a908927176c2d1599bba97de6965bd9078513a873ac9",
-        "apiVersion": 1,
-        "repositoryUrl": "https://github.com/Yato0226/Night",
-        "fileSize": 39508,
-        "status": 1,
-        "language": "en",
-        "authors": [
-            "Yato0226"
-        ],
-        "tvTypes": [
-            "Movie",
-            "TvSeries"
-        ],
-        "version": 7,
-        "internalName": "CinemaBZ",
-        "description": "CinemaBZ - Stream Movies & TV Shows v7",
-        "url": "https://raw.githubusercontent.com/Yato0226/Night/builds/CinemaBZ.cs3",
-        "name": "CinemaBZ"
-    },
-    {
-        "fileHash": "sha256-aa9d0ffa41ea6c41fed71434db9d31db9baee3a7ad39ab3e6a036d7a291bfe1b",
-        "apiVersion": 1,
-        "repositoryUrl": "https://github.com/Yato0226/Night",
-        "fileSize": 21425,
-        "status": 1,
-        "language": "en",
-        "authors": [
-            "Yato0226"
-        ],
-        "tvTypes": [
-            "Anime"
-        ],
-        "version": 2,
-        "internalName": "Miruro",
-        "description": "Miruro - Stream Anime v2",
-        "url": "https://raw.githubusercontent.com/Yato0226/Night/builds/Miruro.cs3",
-        "name": "Miruro"
-    },
-    {
-        "fileHash": "sha256-a17eb4656b82a4e529392e917f07f55eb47b0ba3cd9f211114111a7d766021b8",
-        "apiVersion": 1,
-        "repositoryUrl": "https://github.com/Yato0226/Night",
-        "fileSize": 26430,
-        "status": 1,
-        "language": "en",
-        "authors": [
-            "Yato0226"
-        ],
-        "tvTypes": [
-            "Anime"
-        ],
-        "version": 3,
-        "internalName": "ReAnime",
-        "description": "ReAnime - flixcloud stream provider v3",
-        "url": "https://raw.githubusercontent.com/Yato0226/Night/builds/ReAnime.cs3",
-        "name": "ReAnime"
-    }
+  {
+    "fileHash": "sha256-e9bcd8ccdaa6cb02827b16dccb531c24db053a931723b918a9d6f349cfa217d3",
+    "apiVersion": 1,
+    "repositoryUrl": "https://github.com/Yato0226/Night",
+    "fileSize": 20238,
+    "status": 1,
+    "language": "en",
+    "authors": [
+      "Yato0226"
+    ],
+    "tvTypes": [
+      "Movie",
+      "TvSeries"
+    ],
+    "version": 4,
+    "internalName": "Aether",
+    "description": "Aether - Stream Movies & TV v4",
+    "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-reanime-v3/Aether.cs3",
+    "name": "Aether"
+  },
+  {
+    "fileHash": "sha256-29f617f595664b675d306abc704c5c3bb55cd1d3d4b5fbed31c5e427025de4f4",
+    "apiVersion": 1,
+    "repositoryUrl": "https://github.com/Yato0226/Night",
+    "fileSize": 37768,
+    "status": 1,
+    "language": "en",
+    "authors": [
+      "Yato0226"
+    ],
+    "tvTypes": [
+      "Anime"
+    ],
+    "version": 12,
+    "internalName": "AnimePahe",
+    "description": "AnimePahe - Stream Anime v12",
+    "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-reanime-v3/AnimePahe.cs3",
+    "name": "AnimePahe"
+  },
+  {
+    "fileHash": "sha256-9319b47629b977e7da59a908927176c2d1599bba97de6965bd9078513a873ac9",
+    "apiVersion": 1,
+    "repositoryUrl": "https://github.com/Yato0226/Night",
+    "fileSize": 39508,
+    "status": 1,
+    "language": "en",
+    "authors": [
+      "Yato0226"
+    ],
+    "tvTypes": [
+      "Movie",
+      "TvSeries"
+    ],
+    "version": 7,
+    "internalName": "CinemaBZ",
+    "description": "CinemaBZ - Stream Movies & TV Shows v7",
+    "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-reanime-v3/CinemaBZ.cs3",
+    "name": "CinemaBZ"
+  },
+  {
+    "fileHash": "sha256-aa9d0ffa41ea6c41fed71434db9d31db9baee3a7ad39ab3e6a036d7a291bfe1b",
+    "apiVersion": 1,
+    "repositoryUrl": "https://github.com/Yato0226/Night",
+    "fileSize": 21425,
+    "status": 1,
+    "language": "en",
+    "authors": [
+      "Yato0226"
+    ],
+    "tvTypes": [
+      "Anime"
+    ],
+    "version": 2,
+    "internalName": "Miruro",
+    "description": "Miruro - Stream Anime v2",
+    "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-reanime-v3/Miruro.cs3",
+    "name": "Miruro"
+  },
+  {
+    "fileHash": "sha256-a17eb4656b82a4e529392e917f07f55eb47b0ba3cd9f211114111a7d766021b8",
+    "apiVersion": 1,
+    "repositoryUrl": "https://github.com/Yato0226/Night",
+    "fileSize": 26430,
+    "status": 1,
+    "language": "en",
+    "authors": [
+      "Yato0226"
+    ],
+    "tvTypes": [
+      "Anime"
+    ],
+    "version": 3,
+    "internalName": "ReAnime",
+    "description": "ReAnime - flixcloud stream provider v3",
+    "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-reanime-v3/ReAnime.cs3",
+    "name": "ReAnime"
+  }
 ]
