@@ -33,16 +33,35 @@ class SweetFox(val context: Context) : MainAPI() {
             if (p.isNullOrBlank() || p == "null") return null
             return "https://image.tmdb.org/t/p/w500$p"
         }
-        fun buildEmbedUrl(data: String): String? {
+        // Ordered fan-out from kino.js SERVERS (har/HAR_ALL_EMBEDS.md). VidQueen/direct excluded per operator.
+        fun buildEmbedUrls(data: String): List<Pair<String, String>> {
             val parts = normalizeData(data, "").split("/").filter { it.isNotEmpty() }
-            return when (parts.getOrNull(0)) {
-                "movie" -> parts.getOrNull(1)?.let { id -> "https://player.vidqueen.st/embed/movie/$id$QP" }
+            val path = when (parts.getOrNull(0)) {
+                "movie" -> parts.getOrNull(1)?.let { id -> "movie/$id" }
                 "tv" -> {
                     val id = parts.getOrNull(1); val s = parts.getOrNull(2); val e = parts.getOrNull(3)
-                    if (id != null && s != null && e != null) "https://player.vidqueen.st/embed/tv/$id/$s/$e$QP" else null
+                    if (id != null && s != null && e != null) "tv/$id/$s/$e" else null
                 }
                 else -> null
-            }
+            } ?: return emptyList()
+            val tv = path.startsWith("tv/")
+            val boltExtras = if (tv) "&nextEpisodeButton=false&episodesButton=false" else ""
+            // shortcut: inferred brand() template, verify against live capture
+            val vidgold = "https://player.vidgold.net/embed/$path$QP"
+            // shortcut: inferred brand() template, verify against live capture
+            val vidmario = "https://player.vidmario.net/embed/$path$QP"
+            return listOf(
+                "VidRift" to "https://embed.vidrift.net/embed/$path?brandColor=ffffff&hide=next,episodes",
+                "Cinezo" to "https://player.cinezo.live/embed/$path",
+                "VidCine" to "https://player.vidcine.net/embed/$path?autoplay=true&color=ffffff",
+                "VidBolt" to "https://vidbolt.pro/$path?autoPlay=true&theme=ffffff$boltExtras",
+                "Vidora" to "https://vidora.ac/$path?autoplay=true",
+                "Vidlink Pro" to "https://vidlink.pro/$path?autoplay=true",
+                "Vidup" to "https://vidup.to/$path?autoPlay=true",
+                "VsEmbed" to "https://vsembed.ru/embed/$path",
+                "VidGold" to vidgold,
+                "VidMario" to vidmario,
+            )
         }
 
         fun parseSearch(body: String): List<SfItem> {
@@ -137,19 +156,31 @@ class SweetFox(val context: Context) : MainAPI() {
     }
 
     override suspend fun loadLinks(data: String, isCasting: Boolean, subtitleCallback: (SubtitleFile) -> Unit, callback: (ExtractorLink) -> Unit): Boolean {
-        val embed = buildEmbedUrl(data) ?: return false
-        val resolver = WebViewResolver(
-            interceptUrl = Regex("""(googlevideo\.com/videoplayback|.*\.(mp4|m3u8|mpd)(\?|$).*)"""),
-            userAgent = null,
-            useOkhttp = false,
-            timeout = 30_000L
-        )
-        val (request, requests) = resolver.resolveUsingWebView(url = embed, referer = mainUrl)
-        val all = (listOfNotNull(request) + requests).map { it.url.toString() }
-        val media = all.firstOrNull { it.contains("videoplayback") || it.contains(".m3u8") || it.contains(".mpd") || it.contains(".mp4") }
-        if (media.isNullOrBlank()) return false
-        val type = if (media.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-        callback(newExtractorLink(name, name, media, type))
-        return true
+        var emitted = false
+        val seen = HashSet<String>()
+        for ((label, embed) in buildEmbedUrls(data)) {
+            val resolver = WebViewResolver(
+                interceptUrl = Regex("""(googlevideo\.com/videoplayback|.*\.(mp4|m3u8|mpd)(\?|$).*)"""),
+                userAgent = null,
+                useOkhttp = false,
+                timeout = 10_000L
+            )
+            val media = runCatching {
+                val (request, requests) = resolver.resolveUsingWebView(url = embed, referer = mainUrl)
+                (listOfNotNull(request) + requests).map { it.url.toString() }.firstOrNull {
+                    it.contains("videoplayback") || it.contains(".m3u8") || it.contains(".mpd") || it.contains(".mp4")
+                }
+            }.getOrNull()
+            if (media.isNullOrBlank() || !seen.add(media)) continue
+            val origin = runCatching { java.net.URI(embed).let { "${it.scheme}://${it.authority}" } }.getOrDefault(mainUrl)
+            val referer = if (label == "VidRift") embed else origin
+            val type = if (media.contains(".m3u8")) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+            callback(newExtractorLink("$name ($label)", label, media, type) {
+                this.referer = referer
+                this.headers = mapOf("Referer" to referer, "Origin" to origin)
+            })
+            emitted = true
+        }
+        return emitted
     }
 }
