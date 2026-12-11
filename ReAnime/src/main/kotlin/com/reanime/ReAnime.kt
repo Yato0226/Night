@@ -586,24 +586,21 @@ class ReAnime : MainAPI() {
         val apiUrl = "https://flixcloud.cc/api/m3u8/$tokenRef"
         val apiJson = getText(apiUrl, "https://flixcloud.cc/") ?: return false
         val videoText = buildMasterPlaylist(embed, apiJson) ?: return false
+        val audioText = buildAudioPlaylist(embed, apiJson) ?: return false
         startServer() ?: return false
         val token = java.util.UUID.randomUUID().toString().replace("-", "")
         val vPath = "/$token/video.m3u8"
         val aPath = "/$token/audio.m3u8"
+        val mPath = "/$token/master.m3u8"
         register(vPath, videoText)
-        val videoUrl = urlFor(vPath)
-        callback.invoke(newExtractorLink("ReAnime", "ReAnime", videoUrl, ExtractorLinkType.M3U8) {
+        register(aPath, audioText)
+        val masterText = "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"English\",LANGUAGE=\"eng\",DEFAULT=YES,AUTOSELECT=YES,URI=\"$aPath\"\n#EXT-X-STREAM-INF:BANDWIDTH=844000,AUDIO=\"aud\"\n$vPath\n"
+        register(mPath, masterText)
+        val masterUrl = urlFor(mPath)
+        callback.invoke(newExtractorLink("ReAnime", "ReAnime", masterUrl, ExtractorLinkType.M3U8) {
             this.referer = "https://flixcloud.cc/"
             this.headers = mapOf("Referer" to "https://flixcloud.cc/")
         })
-        buildAudioPlaylist(embed, apiJson)?.let { audioText ->
-            register(aPath, audioText)
-            val audioUrl = urlFor(aPath)
-            callback.invoke(newExtractorLink("ReAnime", "ReAnime (English audio)", audioUrl, ExtractorLinkType.M3U8) {
-                this.referer = "https://flixcloud.cc/"
-                this.headers = mapOf("Referer" to "https://flixcloud.cc/")
-            })
-        }
         return true
     }
 }
