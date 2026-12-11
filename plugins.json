@@ -16,7 +16,7 @@
         "version": 4,
         "internalName": "Aether",
         "description": "Aether - Stream Movies & TV v4",
-        "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-reanime-v7/Aether.cs3",
+        "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-sweetfox-v1/Aether.cs3",
         "name": "Aether"
     },
     {
@@ -35,7 +35,7 @@
         "version": 12,
         "internalName": "AnimePahe",
         "description": "AnimePahe - Stream Anime v12",
-        "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-reanime-v7/AnimePahe.cs3",
+        "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-sweetfox-v1/AnimePahe.cs3",
         "name": "AnimePahe"
     },
     {
@@ -55,7 +55,7 @@
         "version": 7,
         "internalName": "CinemaBZ",
         "description": "CinemaBZ - Stream Movies & TV Shows v7",
-        "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-reanime-v7/CinemaBZ.cs3",
+        "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-sweetfox-v1/CinemaBZ.cs3",
         "name": "CinemaBZ"
     },
     {
@@ -74,7 +74,7 @@
         "version": 2,
         "internalName": "Miruro",
         "description": "Miruro - Stream Anime v2",
-        "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-reanime-v7/Miruro.cs3",
+        "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-sweetfox-v1/Miruro.cs3",
         "name": "Miruro"
     },
     {
@@ -93,7 +93,27 @@
         "version": 7,
         "internalName": "ReAnime",
         "description": "ReAnime - flixcloud stream provider v7",
-        "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-reanime-v7/ReAnime.cs3",
+        "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-sweetfox-v1/ReAnime.cs3",
         "name": "ReAnime"
+    },
+    {
+        "fileHash": "sha256-5be72bcc5e79b90e5a4d5b8249224aa3c42bf9077bea7dc67e71cc7686bc46fb",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/Yato0226/Night",
+        "fileSize": 15969,
+        "status": 1,
+        "language": "en",
+        "authors": [
+            "Yato0226"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 1,
+        "internalName": "SweetFox",
+        "description": "SweetFox - TMDB + vidqueen provider v1",
+        "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-sweetfox-v1/SweetFox.cs3",
+        "name": "SweetFox"
     }
 ]
