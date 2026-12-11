@@ -114,11 +114,21 @@ class Aether : MainAPI() {
                 if (u.isNotBlank()) { collected.add(host to u); break }
             }
         }
+        // Latino provider on le.aether.cx (host label "lat" -> display "Latino")
+        for (path in paths) {
+            val url = "https://le.aether.cx$path?lang=lat"
+            val body = runCatching { app.get(url, referer = "https://aether.st/").text }.getOrNull() ?: continue
+            val jo = runCatching { JSONObject(body) }.getOrNull() ?: continue
+            if (jo.has("error")) continue
+            val u = jo.optString("url").ifBlank { jo.optString("stream") }
+            if (u.isNotBlank()) { collected.add("lat" to u); break }
+        }
         if (collected.isEmpty()) return false
 
         val multi = collected.size > 1
         for ((host, streamUrl) in collected) {
-            val linkName = if (multi) "Aether ($host)" else "Aether"
+            val display = if (host == "lat") "Latino" else host
+            val linkName = if (multi) "Aether ($display)" else "Aether"
             // Origin: https://cinema.army is required by planetaryodyssey.xyz or it 403s.
             callback(newExtractorLink(name, linkName, streamUrl, ExtractorLinkType.M3U8) {
                 referer = "https://aether.st/"

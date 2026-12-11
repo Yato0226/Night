@@ -1,7 +1,7 @@
-version = 3
+version = 4
 
 cloudstream {
-    description = "Aether - Stream Movies & TV v3"
+    description = "Aether - Stream Movies & TV v4"
     authors = listOf("Yato0226")
     status = 1
     tvTypes = listOf("Movie", "TvSeries")
