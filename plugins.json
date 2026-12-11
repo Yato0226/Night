@@ -16,7 +16,7 @@
     "version": 4,
     "internalName": "Aether",
     "description": "Aether - Stream Movies & TV v4",
-    "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-reanime-v3/Aether.cs3",
+    "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-reanime-v4/Aether.cs3",
     "name": "Aether"
   },
   {
@@ -35,7 +35,7 @@
     "version": 12,
     "internalName": "AnimePahe",
     "description": "AnimePahe - Stream Anime v12",
-    "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-reanime-v3/AnimePahe.cs3",
+    "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-reanime-v4/AnimePahe.cs3",
     "name": "AnimePahe"
   },
   {
@@ -55,7 +55,7 @@
     "version": 7,
     "internalName": "CinemaBZ",
     "description": "CinemaBZ - Stream Movies & TV Shows v7",
-    "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-reanime-v3/CinemaBZ.cs3",
+    "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-reanime-v4/CinemaBZ.cs3",
     "name": "CinemaBZ"
   },
   {
@@ -74,14 +74,14 @@
     "version": 2,
     "internalName": "Miruro",
     "description": "Miruro - Stream Anime v2",
-    "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-reanime-v3/Miruro.cs3",
+    "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-reanime-v4/Miruro.cs3",
     "name": "Miruro"
   },
   {
-    "fileHash": "sha256-a17eb4656b82a4e529392e917f07f55eb47b0ba3cd9f211114111a7d766021b8",
+    "fileHash": "sha256-102db363b4c3251371c69080ab8678e61c8c10f7850f8deaa73430fadb36a3e6",
     "apiVersion": 1,
     "repositoryUrl": "https://github.com/Yato0226/Night",
-    "fileSize": 26430,
+    "fileSize": 27194,
     "status": 1,
     "language": "en",
     "authors": [
@@ -90,10 +90,10 @@
     "tvTypes": [
       "Anime"
     ],
-    "version": 3,
+    "version": 4,
     "internalName": "ReAnime",
-    "description": "ReAnime - flixcloud stream provider v3",
-    "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-reanime-v3/ReAnime.cs3",
+    "description": "ReAnime - flixcloud stream provider v4",
+    "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-reanime-v4/ReAnime.cs3",
     "name": "ReAnime"
   }
 ]
