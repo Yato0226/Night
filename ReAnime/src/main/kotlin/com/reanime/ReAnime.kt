@@ -268,7 +268,7 @@ class ReAnime : MainAPI() {
         frag1.copyInto(vm.mem, k)
         frag2.copyInto(vm.mem, e)
         in3.copyInto(vm.mem, m)
-        vm.call(0, listOf(Integer.parseInt(seed.substring(0, 8), 16)))
+        vm.call(0, listOf(java.lang.Long.parseLong(seed.substring(0, 8), 16).toInt()))
         vm.call(1, listOf(k, e, m, out, n))
         val derived = vm.mem.copyOfRange(out, out + n)
         // pbkdf2
@@ -402,20 +402,16 @@ class ReAnime : MainAPI() {
         c.inputStream.use { return it.readBytes().toString(Charsets.UTF_8) }
     }
 
-    fun buildMasterDataUri(embedHtml: String, apiJson: String): String? {
+    private fun flattenSubPlaylist(embedHtml: String, apiJson: String, pickAudio: Boolean): String? {
         val masterUrl = decryptChain(embedHtml, apiJson) ?: return null
-        // pk derivation: rerun wasm
         val seed = Regex("""obfuscation_seed:"([^"]+)"""").find(embedHtml)?.groupValues?.get(1) ?: return null
         val fields = deriveFieldNames(seed)
         val wPayload = Regex("""w_payload:"([^"]+)"""").find(embedHtml)?.groupValues?.get(1) ?: return null
         val wasmBytes = Base64.getDecoder().decode(wPayload)
         val mod = parseModule(wasmBytes)
         val vm = VM(mod)
-        // write derived bytes? pk from data section anyway
         val pk = ByteArray(32)
         for (i in 0 until 32) pk[i] = (vm.mem[2000 + i].toInt() xor vm.mem[2032 + i].toInt()).toByte()
-        // Actually vm.mem not initialized with data? parseModule data copied in VM init. But VM init copies datas. vm.mem has data. But _c not called; data section present. Good.
-        // fetch master body
         val masterBody = httpGet(masterUrl, "https://flixcloud.cc/")
         val b64 = masterBody.trim()
         val dec = try { Base64.getDecoder().decode(b64) } catch (_: Exception) { masterBody.toByteArray() }
@@ -423,61 +419,51 @@ class ReAnime : MainAPI() {
         for (i in dec.indices) xored[i] = (dec[i].toInt() xor pk[i % 32].toInt()).toByte()
         val masterText = String(xored)
         if (!masterText.startsWith("#EXTM3U")) return null
-        // resolve + rewrite
-        val base = masterUrl
-        val parent = base.substringBeforeLast("/")
-        fun resolve(rel: String): String {
+        val parent = masterUrl.substringBeforeLast("/")
+        fun resolve(rel: String, baseParent: String): String {
             if (rel.startsWith("http")) return rel
-            if (rel.startsWith("../")) return parent.substringBeforeLast("/") + "/" + rel.removePrefix("../")
-            return "$parent/$rel"
+            if (rel.startsWith("../")) return baseParent.substringBeforeLast("/") + "/" + rel.removePrefix("../")
+            return "$baseParent/$rel"
         }
         val lines = masterText.split("\n")
-        val out = mutableListOf<String>()
+        // find target sub url
+        var targetSubUrl: String? = null
         var i = 0
         while (i < lines.size) {
             val line = lines[i]
-            if (line.startsWith("#EXT-X-MEDIA:") && line.contains("URI=\"")) {
+            if (pickAudio && line.startsWith("#EXT-X-MEDIA:") && line.contains("URI=\"")) {
                 val uri = Regex("""URI="([^"]+)"""").find(line)!!.groupValues[1]
-                val subUrl = resolve(uri)
-                val subBody = httpGet(subUrl, "https://flixcloud.cc/")
-                val subDec = try { Base64.getDecoder().decode(subBody.trim()) } catch (_: Exception) { subBody.toByteArray() }
-                val subXor = ByteArray(subDec.size)
-                for (j in subDec.indices) subXor[j] = (subDec[j].toInt() xor pk[j % 32].toInt()).toByte()
-                var subText = String(subXor)
-                // rewrite key.bin
-                val subParent = subUrl.substringBeforeLast("/")
-                val subGrand = subParent.substringBeforeLast("/")
-                subText = subText.replace("URI=\"key.bin\"", "URI=\"$subGrand/key.bin\"")
-                val subDataUri = "data:application/vnd.apple.mpegurl;base64," + Base64.getEncoder().encodeToString(subText.toByteArray())
-                out.add(line.replace(uri, subDataUri))
-            } else if (line.startsWith("#EXT-X-STREAM-INF")) {
-                out.add(line)
-                // next non-empty line is uri
-                var j = i + 1
-                while (j < lines.size && lines[j].isBlank()) { out.add(lines[j]); j++ }
-                if (j < lines.size) {
-                    val uri = lines[j].trim()
-                    val subUrl = resolve(uri)
-                    val subBody = httpGet(subUrl, "https://flixcloud.cc/")
-                    val subDec = try { Base64.getDecoder().decode(subBody.trim()) } catch (_: Exception) { subBody.toByteArray() }
-                    val subXor = ByteArray(subDec.size)
-                    for (k in subDec.indices) subXor[k] = (subDec[k].toInt() xor pk[k % 32].toInt()).toByte()
-                    var subText = String(subXor)
-                    val subParent = subUrl.substringBeforeLast("/")
-                    val subGrand = subParent.substringBeforeLast("/")
-                    subText = subText.replace("URI=\"key.bin\"", "URI=\"$subGrand/key.bin\"")
-                    val subDataUri = "data:application/vnd.apple.mpegurl;base64," + Base64.getEncoder().encodeToString(subText.toByteArray())
-                    out.add(subDataUri)
-                    i = j
+                val name = Regex("""NAME="([^"]*)"""").find(line)?.groupValues?.get(1) ?: ""
+                val lang = Regex("""LANGUAGE="([^"]*)"""").find(line)?.groupValues?.get(1) ?: ""
+                if (lang.lowercase().startsWith("en") || name.lowercase().contains("english")) {
+                    targetSubUrl = resolve(uri, parent)
+                    break
                 }
-            } else {
-                out.add(line)
+            }
+            if (!pickAudio && line.startsWith("#EXT-X-STREAM-INF")) {
+                var j = i + 1
+                while (j < lines.size && lines[j].isBlank()) j++
+                if (j < lines.size) {
+                    targetSubUrl = resolve(lines[j].trim(), parent)
+                    break
+                }
             }
             i++
         }
-        val rewritten = out.joinToString("\n")
-        return "data:application/vnd.apple.mpegurl;base64," + Base64.getEncoder().encodeToString(rewritten.toByteArray())
+        val subUrl = targetSubUrl ?: return null
+        val subBody = httpGet(subUrl, "https://flixcloud.cc/")
+        val subDec = try { Base64.getDecoder().decode(subBody.trim()) } catch (_: Exception) { subBody.toByteArray() }
+        val subXor = ByteArray(subDec.size)
+        for (j in subDec.indices) subXor[j] = (subDec[j].toInt() xor pk[j % 32].toInt()).toByte()
+        var subText = String(subXor)
+        val subParent = subUrl.substringBeforeLast("/")
+        subText = subText.replace("URI=\"key.bin\"", "URI=\"$subParent/key.bin\"")
+        if (!subText.startsWith("#EXTM3U")) return null
+        return "data:application/vnd.apple.mpegurl;base64," + Base64.getEncoder().encodeToString(subText.toByteArray())
     }
+
+    fun buildMasterDataUri(embedHtml: String, apiJson: String): String? = flattenSubPlaylist(embedHtml, apiJson, false)
+    fun buildAudioDataUri(embedHtml: String, apiJson: String): String? = flattenSubPlaylist(embedHtml, apiJson, true)
 
     fun pickDataLink(flixJson: String): String {
         val flixObj = try { JSONObject(flixJson) } catch (_: Exception) { return "" }
@@ -524,11 +510,17 @@ class ReAnime : MainAPI() {
         val tokenRef = lookup(embed, tokenField) ?: return false
         val apiUrl = "https://flixcloud.cc/api/m3u8/$tokenRef"
         val apiJson = getText(apiUrl, "https://flixcloud.cc/") ?: return false
-        val dataUri = buildMasterDataUri(embed, apiJson) ?: return false
-        callback.invoke(newExtractorLink("ReAnime", "ReAnime", dataUri, ExtractorLinkType.M3U8) {
+        val videoUri = buildMasterDataUri(embed, apiJson) ?: return false
+        callback.invoke(newExtractorLink("ReAnime", "ReAnime", videoUri, ExtractorLinkType.M3U8) {
             this.referer = "https://flixcloud.cc/"
             this.headers = mapOf("Referer" to "https://flixcloud.cc/")
         })
+        buildAudioDataUri(embed, apiJson)?.let { audioUri ->
+            callback.invoke(newExtractorLink("ReAnime", "ReAnime (English audio)", audioUri, ExtractorLinkType.M3U8) {
+                this.referer = "https://flixcloud.cc/"
+                this.headers = mapOf("Referer" to "https://flixcloud.cc/")
+            })
+        }
         return true
     }
 }
