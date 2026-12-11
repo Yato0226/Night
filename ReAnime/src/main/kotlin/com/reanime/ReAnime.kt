@@ -324,31 +324,53 @@ class ReAnime : MainAPI() {
         }
     }
 
-    override suspend fun search(query: String): List<SearchResponse> {
-        val url = api("/api/v1/search?q=${URLEncoder.encode(query, "UTF-8")}&limit=30")
-        val txt = getText(url) ?: return emptyList()
-        val arr = try { JSONObject(txt).optJSONArray("data") ?: JSONArray(txt) } catch (_: Exception) { JSONArray() }
+    fun titleText(o: JSONObject): String {
+        val to = o.optJSONObject("title")
+        if (to != null) {
+            for (k in listOf("english", "user_preferred", "romaji", "native")) {
+                val v = to.optString(k); if (v.isNotBlank()) return v
+            }
+        }
+        return o.optString("title").ifBlank { o.optString("name") }
+    }
+    fun posterUrl(o: JSONObject): String {
+        val co = o.optJSONObject("cover_image")
+        if (co != null) {
+            for (k in listOf("extra_large", "large", "medium")) {
+                val v = co.optString(k); if (v.isNotBlank()) return v
+            }
+        }
+        return o.optString("cover").ifBlank { o.optString("poster").ifBlank { o.optString("image") } }
+    }
+    fun parseSearch(txt: String): List<SearchResponse> {
+        val arr = try { JSONObject(txt).optJSONArray("results") ?: JSONObject(txt).optJSONArray("data") ?: JSONArray(txt) } catch (_: Exception) { JSONArray() }
         val out = mutableListOf<SearchResponse>()
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             val id = o.optString("anime_id").ifBlank { o.optString("id") }
-            val title = o.optString("title").ifBlank { o.optString("name") }
-            val poster = o.optString("cover").ifBlank { o.optString("poster") }
+            val title = titleText(o)
+            val poster = posterUrl(o)
             if (id.isBlank() || title.isBlank()) continue
             out.add(newAnimeSearchResponse(title, "$mainUrl/anime/$id", TvType.Anime) { posterUrl = poster })
         }
         return out
     }
+    override suspend fun search(query: String): List<SearchResponse> {
+        val url = api("/api/v1/search?q=${URLEncoder.encode(query, "UTF-8")}&limit=30")
+        val txt = getText(url) ?: return emptyList()
+        return parseSearch(txt)
+    }
 
+    fun parseDetail(txt: String): JSONObject = (try { JSONObject(txt) } catch (_: Exception) { JSONObject() }).let { it.optJSONObject("data") ?: it }
     override suspend fun load(url: String): LoadResponse? {
         val id = url.substringAfterLast("/")
         val txt = getText(api("/api/v1/anime/$id")) ?: return null
         val o = try { JSONObject(txt) } catch (_: Exception) { return null }
         val data = o.optJSONObject("data") ?: o
-        val title = data.optString("title").ifBlank { data.optString("name") }
-        val poster = data.optString("cover").ifBlank { data.optString("poster") }
+        val title = titleText(data)
+        val poster = posterUrl(data)
         val desc = data.optString("description").ifBlank { data.optString("synopsis") }
-        val year = data.optString("year").toIntOrNull()
+        val year = data.optString("year").ifBlank { data.optString("season_year") }.toIntOrNull()
         val anilist = data.optString("anilist_id").ifBlank { data.optString("anilistId") }
         val genres = data.optJSONArray("genres")
         val genreList = mutableListOf<String>()
