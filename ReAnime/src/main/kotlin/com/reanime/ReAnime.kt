@@ -7,6 +7,7 @@ import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.utils.newExtractorLink
+import com.lagradost.cloudstream3.newSubtitleFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -583,6 +584,19 @@ class ReAnime : MainAPI() {
         val fields = deriveFieldNames(seed)
         val tokenField = fields["token"]!!
         val tokenRef = lookup(embed, tokenField) ?: return false
+        // subtitles from embed
+        val subStart = embed.indexOf("subtitles:")
+        val subArr = if (subStart >= 0) embed.substring(subStart) else ""
+        val entryRegex = Regex("""\{[^}]*url:"([^"]+)"[^}]*language:"([^"]*)"[^}]*\}""")
+        var n = 0
+        for (m in entryRegex.findAll(subArr)) {
+            val url = m.groupValues[1]
+            val lang = m.groupValues[2]
+            if (url.isBlank()) continue
+            if (!lang.contains("English", ignoreCase = true)) continue
+            n++
+            subtitleCallback(newSubtitleFile("English $n", url) { this.headers = mapOf("Referer" to "https://flixcloud.cc/") })
+        }
         val apiUrl = "https://flixcloud.cc/api/m3u8/$tokenRef"
         val apiJson = getText(apiUrl, "https://flixcloud.cc/") ?: return false
         val videoText = buildMasterPlaylist(embed, apiJson) ?: return false
