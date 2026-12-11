@@ -1,0 +1,8 @@
+{
+  "name": "Night",
+  "description": "CloudStream plugin repository",
+  "manifestVersion": 1,
+  "pluginLists": [
+    "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-sweetfox-v2/plugins.json"
+  ]
+}
