@@ -311,6 +311,79 @@ class ReAnime : MainAPI() {
         return masterUrl
     }
 
+    companion object {
+        @Volatile private var server: java.net.ServerSocket? = null
+        @Volatile private var port: Int = 0
+        private val playlists = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+        fun startServer(): Int? {
+            try {
+                server?.close()
+            } catch (_: Exception) { }
+            server = null
+            port = 0
+            playlists.clear()
+            return try {
+                val s = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+                s.reuseAddress = true
+                server = s
+                port = s.localPort
+                val t = Thread {
+                    while (!s.isClosed) {
+                        try {
+                            val c = s.accept()
+                            Thread {
+                                try {
+                                    c.soTimeout = 5000
+                                    val inr = c.getInputStream()
+                                    val buf = ByteArray(4096)
+                                    var n = inr.read(buf)
+                                    // read headers until empty line
+                                    val sb = StringBuilder()
+                                    while (n > 0) {
+                                        sb.append(String(buf, 0, n, Charsets.ISO_8859_1))
+                                        if (sb.toString().contains("\r\n\r\n")) break
+                                        n = inr.read(buf)
+                                    }
+                                    val req = sb.toString()
+                                    val path = req.lineSequence().firstOrNull()?.split(" ")?.getOrNull(1) ?: "/"
+                                    val body = playlists[path]
+                                    val out = c.getOutputStream()
+                                    if (body != null) {
+                                        val b = body.toByteArray(Charsets.UTF_8)
+                                        out.write("HTTP/1.1 200 OK\r\n".toByteArray())
+                                        out.write("Content-Type: application/vnd.apple.mpegurl\r\n".toByteArray())
+                                        out.write("Content-Length: ${b.size}\r\n".toByteArray())
+                                        out.write("Connection: close\r\n\r\n".toByteArray())
+                                        out.write(b)
+                                    } else {
+                                        out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                                    }
+                                    out.flush()
+                                } catch (_: Exception) { } finally {
+                                    try { c.close() } catch (_: Exception) { }
+                                }
+                            }.apply { isDaemon = true; start() }
+                        } catch (_: Exception) { }
+                    }
+                }
+                t.isDaemon = true
+                t.start()
+                port
+            } catch (e: Exception) {
+                Log.e("ReAnime", "loopback server start failed: ${e.message}")
+                null
+            }
+        }
+
+        fun register(path: String, text: String) {
+            if (port == 0) startServer()
+            playlists[path] = text
+        }
+
+        fun urlFor(path: String): String = "http://127.0.0.1:$port$path"
+    }
+
     // ---- API ----
     private fun api(path: String) = "$mainUrl$path"
 
@@ -459,11 +532,13 @@ class ReAnime : MainAPI() {
         val subParent = subUrl.substringBeforeLast("/")
         subText = subText.replace("URI=\"key.bin\"", "URI=\"$subParent/key.bin\"")
         if (!subText.startsWith("#EXTM3U")) return null
-        return "data:application/vnd.apple.mpegurl;base64," + Base64.getEncoder().encodeToString(subText.toByteArray())
+        return subText
     }
 
-    fun buildMasterDataUri(embedHtml: String, apiJson: String): String? = flattenSubPlaylist(embedHtml, apiJson, false)
-    fun buildAudioDataUri(embedHtml: String, apiJson: String): String? = flattenSubPlaylist(embedHtml, apiJson, true)
+    fun buildMasterPlaylist(embedHtml: String, apiJson: String): String? = flattenSubPlaylist(embedHtml, apiJson, false)
+    fun buildAudioPlaylist(embedHtml: String, apiJson: String): String? = flattenSubPlaylist(embedHtml, apiJson, true)
+    fun buildMasterDataUri(embedHtml: String, apiJson: String): String? = buildMasterPlaylist(embedHtml, apiJson)
+    fun buildAudioDataUri(embedHtml: String, apiJson: String): String? = buildAudioPlaylist(embedHtml, apiJson)
 
     fun pickDataLink(flixJson: String): String {
         val flixObj = try { JSONObject(flixJson) } catch (_: Exception) { return "" }
@@ -510,13 +585,21 @@ class ReAnime : MainAPI() {
         val tokenRef = lookup(embed, tokenField) ?: return false
         val apiUrl = "https://flixcloud.cc/api/m3u8/$tokenRef"
         val apiJson = getText(apiUrl, "https://flixcloud.cc/") ?: return false
-        val videoUri = buildMasterDataUri(embed, apiJson) ?: return false
-        callback.invoke(newExtractorLink("ReAnime", "ReAnime", videoUri, ExtractorLinkType.M3U8) {
+        val videoText = buildMasterPlaylist(embed, apiJson) ?: return false
+        startServer() ?: return false
+        val token = java.util.UUID.randomUUID().toString().replace("-", "")
+        val vPath = "/$token/video.m3u8"
+        val aPath = "/$token/audio.m3u8"
+        register(vPath, videoText)
+        val videoUrl = urlFor(vPath)
+        callback.invoke(newExtractorLink("ReAnime", "ReAnime", videoUrl, ExtractorLinkType.M3U8) {
             this.referer = "https://flixcloud.cc/"
             this.headers = mapOf("Referer" to "https://flixcloud.cc/")
         })
-        buildAudioDataUri(embed, apiJson)?.let { audioUri ->
-            callback.invoke(newExtractorLink("ReAnime", "ReAnime (English audio)", audioUri, ExtractorLinkType.M3U8) {
+        buildAudioPlaylist(embed, apiJson)?.let { audioText ->
+            register(aPath, audioText)
+            val audioUrl = urlFor(aPath)
+            callback.invoke(newExtractorLink("ReAnime", "ReAnime (English audio)", audioUrl, ExtractorLinkType.M3U8) {
                 this.referer = "https://flixcloud.cc/"
                 this.headers = mapOf("Referer" to "https://flixcloud.cc/")
             })
