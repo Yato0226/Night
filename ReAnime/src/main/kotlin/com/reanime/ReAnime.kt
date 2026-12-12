@@ -523,6 +523,7 @@ class ReAnime : MainAPI() {
                 targetSubUrl = resolve(uri, parent)
             }
         } else {
+            // master playlist with #EXT-X-STREAM-INF
             while (i < lines.size) {
                 val line = lines[i]
                 if (line.startsWith("#EXT-X-STREAM-INF")) {
@@ -534,6 +535,24 @@ class ReAnime : MainAPI() {
                     }
                 }
                 i++
+            }
+            // flat media playlist (v2/v3): no STREAM-INF; treat decrypted text as the video playlist
+            if (targetSubUrl == null && masterText.contains("#EXTINF")) {
+                val rewritten = masterText.split("\n").joinToString("\n") { line ->
+                    val t = line.trim()
+                    if (t.isBlank() || t.startsWith("#")) {
+                        // rewrite URI="..." in key lines
+                        if (t.contains("URI=\"")) {
+                            t.replace(Regex("""URI="([^"]+)"""")) { mr ->
+                                val u = mr.groupValues[1]
+                                "URI=\"" + (if (u.startsWith("http")) u else resolve(u, parent)) + "\""
+                            }
+                        } else t
+                    } else {
+                        if (t.startsWith("http")) t else resolve(t, parent)
+                    }
+                }
+                return rewritten
             }
         }
         val subUrl = targetSubUrl ?: return null
@@ -587,48 +606,89 @@ class ReAnime : MainAPI() {
         val flixUrl = api("/api/flix/$ail/$epNum")
         val flixTxt = getText(flixUrl) ?: return false
         val flixObj = try { JSONObject(flixTxt) } catch (_: Exception) { return false }
-        val dataLink = pickDataLink(flixTxt)
-        if (dataLink.isBlank()) return false
-        val embed = getText(dataLink, "https://reanime.cz/") ?: return false
-        // fetch api json
-        // derive token field properly
-        val seed = Regex("""obfuscation_seed:"([^"]+)"""").find(embed)?.groupValues?.get(1) ?: return false
-        val fields = deriveFieldNames(seed)
-        val tokenField = fields["token"]!!
-        val tokenRef = lookup(embed, tokenField) ?: return false
-        // subtitles from embed
-        val subStart = embed.indexOf("subtitles:")
-        val subArr = if (subStart >= 0) embed.substring(subStart) else ""
-        val entryRegex = Regex("""\{[^}]*url:"([^"]+)"[^}]*language:"([^"]*)"[^}]*\}""")
-        var n = 0
-        for (m in entryRegex.findAll(subArr)) {
-            val url = m.groupValues[1]
-            val lang = m.groupValues[2]
-            if (url.isBlank()) continue
-            if (!lang.contains("English", ignoreCase = true)) continue
-            n++
-            subtitleCallback(newSubtitleFile("English $n", url) { this.headers = mapOf("Referer" to "https://flixcloud.cc/") })
+
+        // Build source list from servers where dataType=="sub"; hardsub rows use serverName as-is.
+        val sources = mutableListOf<Pair<String, String>>()
+        val servers = flixObj.optJSONArray("servers")
+        if (servers != null) {
+            for (i in 0 until servers.length()) {
+                val s = servers.optJSONObject(i) ?: continue
+                val dataType = s.optString("dataType")
+                if (dataType != "sub") continue
+                val link = s.optString("dataLink")
+                if (link.isBlank()) continue
+                val serverName = s.optString("serverName")
+                val hardsub = s.optBoolean("hardsub", false)
+                val name = if (hardsub) serverName else "$serverName SUB"
+                if (name.isBlank()) continue
+                sources.add(name to link)
+            }
         }
-        val apiUrl = "https://flixcloud.cc/api/m3u8/$tokenRef"
-        val apiJson = getText(apiUrl, "https://flixcloud.cc/") ?: return false
-        val videoText = buildMasterPlaylist(embed, apiJson) ?: return false
-        val audioText = buildAudioPlaylist(embed, apiJson) ?: return false
+        if (sources.isEmpty()) return false
+
         startServer() ?: return false
-        val token = java.util.UUID.randomUUID().toString().replace("-", "")
-        val vPath = "/$token/video.m3u8"
-        val aPath = "/$token/audio.m3u8"
-        val mPath = "/$token/master.m3u8"
-        register(vPath, videoText)
-        register(aPath, audioText)
-        val chosenName = Regex("""NAME="([^"]*)"""").find(chosenAudioLine ?: "")?.groupValues?.get(1)?.takeIf { it.isNotBlank() } ?: "Native"
-        val chosenLang = Regex("""LANGUAGE="([^"]*)"""").find(chosenAudioLine ?: "")?.groupValues?.get(1)?.takeIf { it.isNotBlank() } ?: "jpn"
-        val masterText = "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"$chosenName\",LANGUAGE=\"$chosenLang\",DEFAULT=YES,AUTOSELECT=YES,URI=\"$aPath\"\n#EXT-X-STREAM-INF:BANDWIDTH=844000,AUDIO=\"aud\"\n$vPath\n"
-        register(mPath, masterText)
-        val masterUrl = urlFor(mPath)
-        callback.invoke(newExtractorLink("ReAnime", "ReAnime", masterUrl, ExtractorLinkType.M3U8) {
-            this.referer = "https://flixcloud.cc/"
-            this.headers = mapOf("Referer" to "https://flixcloud.cc/")
-        })
-        return true
+
+        var subsEmitted = false
+        var emitted = false
+        for ((sourceName, dataLink) in sources) {
+            try {
+                val embed = getText(dataLink, "https://reanime.cz/") ?: continue
+                val seed = Regex("""obfuscation_seed:"([^"]+)"""").find(embed)?.groupValues?.get(1) ?: continue
+                val fields = deriveFieldNames(seed)
+                val tokenField = fields["token"]!!
+                val tokenRef = lookup(embed, tokenField) ?: continue
+
+                // subtitles once, from first successful embed
+                if (!subsEmitted) {
+                    val subStart = embed.indexOf("subtitles:")
+                    val subArr = if (subStart >= 0) embed.substring(subStart) else ""
+                    val entryRegex = Regex("""\{[^}]*url:"([^"]+)"[^}]*language:"([^"]*)"[^}]*\}""")
+                    var n = 0
+                    for (m in entryRegex.findAll(subArr)) {
+                        val url = m.groupValues[1]
+                        val lang = m.groupValues[2]
+                        if (url.isBlank()) continue
+                        if (!lang.contains("English", ignoreCase = true)) continue
+                        n++
+                        subtitleCallback(newSubtitleFile("English $n", url) { this.headers = mapOf("Referer" to "https://flixcloud.cc/") })
+                    }
+                    subsEmitted = true
+                }
+
+                val apiUrl = "https://flixcloud.cc/api/m3u8/$tokenRef"
+                val apiJson = getText(apiUrl, "https://flixcloud.cc/") ?: continue
+                val audioText = buildAudioPlaylist(embed, apiJson)
+                val chosenName = Regex("""NAME="([^"]*)"""").find(chosenAudioLine ?: "")?.groupValues?.get(1)?.takeIf { it.isNotBlank() } ?: "Native"
+                val chosenLang = Regex("""LANGUAGE="([^"]*)"""").find(chosenAudioLine ?: "")?.groupValues?.get(1)?.takeIf { it.isNotBlank() } ?: "jpn"
+                val videoText = buildMasterPlaylist(embed, apiJson)
+                if (videoText == null) {
+                    Log.e("ReAnime", "build failed for $sourceName")
+                    continue
+                }
+                val token = java.util.UUID.randomUUID().toString().replace("-", "")
+                val vPath = "/$token/video.m3u8"
+                val mPath = "/$token/master.m3u8"
+                register(vPath, videoText)
+                val masterText = if (audioText != null) {
+                    val aPath = "/$token/audio.m3u8"
+                    register(aPath, audioText)
+                    val cn = chosenName
+                    val cl = chosenLang
+                    "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"$cn\",LANGUAGE=\"$cl\",DEFAULT=YES,AUTOSELECT=YES,URI=\"$aPath\"\n#EXT-X-STREAM-INF:BANDWIDTH=844000,AUDIO=\"aud\"\n$vPath\n"
+                } else {
+                    "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-STREAM-INF:BANDWIDTH=844000\n$vPath\n"
+                }
+                register(mPath, masterText)
+                val masterUrl = urlFor(mPath)
+                callback.invoke(newExtractorLink(sourceName, sourceName, masterUrl, ExtractorLinkType.M3U8) {
+                    this.referer = "https://flixcloud.cc/"
+                    this.headers = mapOf("Referer" to "https://flixcloud.cc/")
+                })
+                emitted = true
+            } catch (e: Exception) {
+                Log.e("ReAnime", "source $sourceName failed: ${e.message}")
+            }
+        }
+        return emitted
     }
 }
