@@ -318,14 +318,12 @@ class ReAnime : MainAPI() {
         private val playlists = java.util.concurrent.ConcurrentHashMap<String, String>()
         private val proxies = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
 
+        @Synchronized
         fun startServer(): Int? {
-            try {
-                server?.close()
-            } catch (_: Exception) { }
-            server = null
-            port = 0
-            playlists.clear()
-            proxies.clear()
+            val existing = server
+            if (existing != null && !existing.isClosed) {
+                return port
+            }
             return try {
                 val s = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
                 s.reuseAddress = true
@@ -407,11 +405,13 @@ class ReAnime : MainAPI() {
             }
         }
 
+        @Synchronized
         fun register(path: String, text: String) {
             if (port == 0) startServer()
             playlists[path] = text
         }
 
+        @Synchronized
         fun registerProxy(url: String, referer: String): String {
             if (port == 0) startServer()
             val path = "/${java.util.UUID.randomUUID()}/p/${proxies.size}.bin"
