@@ -16,7 +16,7 @@
         "version": 4,
         "internalName": "Aether",
         "description": "Aether - Stream Movies & TV v4",
-        "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-miruro-v3/Aether.cs3",
+        "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-miruro-v4/Aether.cs3",
         "name": "Aether"
     },
     {
@@ -35,7 +35,7 @@
         "version": 12,
         "internalName": "AnimePahe",
         "description": "AnimePahe - Stream Anime v12",
-        "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-miruro-v3/AnimePahe.cs3",
+        "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-miruro-v4/AnimePahe.cs3",
         "name": "AnimePahe"
     },
     {
@@ -55,14 +55,14 @@
         "version": 7,
         "internalName": "CinemaBZ",
         "description": "CinemaBZ - Stream Movies & TV Shows v7",
-        "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-miruro-v3/CinemaBZ.cs3",
+        "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-miruro-v4/CinemaBZ.cs3",
         "name": "CinemaBZ"
     },
     {
-        "fileHash": "sha256-d00fb3405966fbdfdf5b6b6c0c23df4b078e783f352363954cbc560986e7830e",
+        "fileHash": "sha256-aa802f9a64ea3b1d73588dbe9ad109fa4569253a3a5db5c1dfede67643fac9ee",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/Yato0226/Night",
-        "fileSize": 22515,
+        "fileSize": 31609,
         "status": 1,
         "language": "en",
         "authors": [
@@ -71,10 +71,10 @@
         "tvTypes": [
             "Anime"
         ],
-        "version": 3,
+        "version": 4,
         "internalName": "Miruro",
-        "description": "Miruro - Stream Anime v3",
-        "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-miruro-v3/Miruro.cs3",
+        "description": "Miruro - Stream Anime v4",
+        "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-miruro-v4/Miruro.cs3",
         "name": "Miruro"
     },
     {
@@ -93,7 +93,7 @@
         "version": 9,
         "internalName": "ReAnime",
         "description": "ReAnime - flixcloud stream provider v9",
-        "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-miruro-v3/ReAnime.cs3",
+        "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-miruro-v4/ReAnime.cs3",
         "name": "ReAnime"
     },
     {
@@ -113,7 +113,7 @@
         "version": 4,
         "internalName": "SweetFox",
         "description": "SweetFox - TMDB + vidqueen provider v4",
-        "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-miruro-v3/SweetFox.cs3",
+        "url": "https://raw.githubusercontent.com/Yato0226/Night/refs/tags/builds-miruro-v4/SweetFox.cs3",
         "name": "SweetFox"
     }
 ]
