@@ -713,8 +713,7 @@ class ReAnime : MainAPI() {
                     var n = 0
                     for ((url, _) in srt + other) {
                         n++
-                        val proxied = Companion.urlFor(Companion.registerProxy(url, "https://flixcloud.cc/"))
-                        subtitleCallback(newSubtitleFile("English $n", proxied) { this.headers = mapOf("Referer" to "https://flixcloud.cc/") })
+                        subtitleCallback(newSubtitleFile("English $n", url) { this.headers = mapOf("Referer" to "https://flixcloud.cc/") })
                     }
                     subsEmitted = true
                 }
