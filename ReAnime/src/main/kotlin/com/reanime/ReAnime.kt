@@ -316,6 +316,7 @@ class ReAnime : MainAPI() {
         @Volatile private var server: java.net.ServerSocket? = null
         @Volatile private var port: Int = 0
         private val playlists = java.util.concurrent.ConcurrentHashMap<String, String>()
+        private val proxies = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
 
         fun startServer(): Int? {
             try {
@@ -324,6 +325,7 @@ class ReAnime : MainAPI() {
             server = null
             port = 0
             playlists.clear()
+            proxies.clear()
             return try {
                 val s = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
                 s.reuseAddress = true
@@ -358,7 +360,35 @@ class ReAnime : MainAPI() {
                                         out.write("Connection: close\r\n\r\n".toByteArray())
                                         out.write(b)
                                     } else {
-                                        out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                                        val prox = proxies[path]
+                                        if (prox != null) {
+                                            val (u, ref) = prox
+                                            try {
+                                                val conn = java.net.URL(u).openConnection() as java.net.HttpURLConnection
+                                                conn.requestMethod = "GET"
+                                                conn.setRequestProperty("Referer", ref)
+                                                conn.connectTimeout = 15000
+                                                conn.readTimeout = 15000
+                                                conn.instanceFollowRedirects = true
+                                                val code = conn.responseCode
+                                                if (code in 200..299) {
+                                                    val ct = conn.contentType ?: "application/octet-stream"
+                                                    val bytes = conn.inputStream.readBytes()
+                                                    out.write("HTTP/1.1 200 OK\r\n".toByteArray())
+                                                    out.write("Content-Type: $ct\r\n".toByteArray())
+                                                    out.write("Content-Length: ${bytes.size}\r\n".toByteArray())
+                                                    out.write("Connection: close\r\n\r\n".toByteArray())
+                                                    out.write(bytes)
+                                                } else {
+                                                    out.write("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                                                }
+                                                conn.disconnect()
+                                            } catch (_: Exception) {
+                                                out.write("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                                            }
+                                        } else {
+                                            out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                                        }
                                     }
                                     out.flush()
                                 } catch (_: Exception) { } finally {
@@ -380,6 +410,13 @@ class ReAnime : MainAPI() {
         fun register(path: String, text: String) {
             if (port == 0) startServer()
             playlists[path] = text
+        }
+
+        fun registerProxy(url: String, referer: String): String {
+            if (port == 0) startServer()
+            val path = "/${java.util.UUID.randomUUID()}/p/${proxies.size}.bin"
+            proxies[path] = url to referer
+            return path
         }
 
         fun urlFor(path: String): String = "http://127.0.0.1:$port$path"
@@ -487,6 +524,31 @@ class ReAnime : MainAPI() {
 
     private var chosenAudioLine: String? = null
 
+    private fun proxyPlaylist(text: String, base: String?, referer: String): String {
+        fun resolve(rel: String, baseParent: String): String {
+            if (rel.startsWith("http")) return rel
+            if (rel.startsWith("../")) return baseParent.substringBeforeLast("/") + "/" + rel.removePrefix("../")
+            return if (baseParent.isNotBlank()) "$baseParent/$rel" else rel
+        }
+        val parent = base ?: ""
+        return text.split("\n").joinToString("\n") { line ->
+            val t = line.trim()
+            if (t.isBlank()) return@joinToString line
+            if (t.startsWith("#")) {
+                if (t.contains("URI=\"")) {
+                    t.replace(Regex("""URI="([^"]+)"""")) { mr ->
+                        val u = mr.groupValues[1]
+                        val abs = if (u.startsWith("http")) u else resolve(u, parent)
+                        if (abs.startsWith("http://127.0.0.1")) "URI=\"$abs\"" else "URI=\"${Companion.urlFor(Companion.registerProxy(abs, referer))}\""
+                    }
+                } else t
+            } else {
+                val url = if (t.startsWith("http")) t else resolve(t, parent)
+                if (!url.startsWith("http") || url.startsWith("http://127.0.0.1")) url else Companion.urlFor(Companion.registerProxy(url, referer))
+            }
+        }
+    }
+
     private fun flattenSubPlaylist(embedHtml: String, apiJson: String, pickAudio: Boolean): String? {
         val masterUrl = decryptChain(embedHtml, apiJson) ?: return null
         val seed = Regex("""obfuscation_seed:"([^"]+)"""").find(embedHtml)?.groupValues?.get(1) ?: return null
@@ -552,7 +614,7 @@ class ReAnime : MainAPI() {
                         if (t.startsWith("http")) t else resolve(t, parent)
                     }
                 }
-                return rewritten
+                return proxyPlaylist(rewritten, parent, "https://flixcloud.cc/")
             }
         }
         val subUrl = targetSubUrl ?: return null
@@ -563,6 +625,7 @@ class ReAnime : MainAPI() {
         var subText = String(subXor)
         val subParent = subUrl.substringBeforeLast("/")
         subText = subText.replace("URI=\"key.bin\"", "URI=\"$subParent/key.bin\"")
+        subText = proxyPlaylist(subText, subParent, "https://flixcloud.cc/")
         if (!subText.startsWith("#EXTM3U")) return null
         return subText
     }

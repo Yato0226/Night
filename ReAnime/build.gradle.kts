@@ -1,7 +1,7 @@
-version = 9
+version = 10
 
 cloudstream {
-    description = "ReAnime - flixcloud stream provider v9"
+    description = "ReAnime - flixcloud stream provider v10"
     authors = listOf("Yato0226")
     status = 1
     tvTypes = listOf("Anime")
