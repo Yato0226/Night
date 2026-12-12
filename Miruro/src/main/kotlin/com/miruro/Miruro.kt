@@ -206,10 +206,30 @@ class Miruro(val context: Context) : MainAPI() {
         })()"""
         val raw = navigate(path, "(${js.replace("\n", " ")})", 30_000L) ?: return null
         // readyJs returns the JSON string directly; navigate polls until non-empty
-        val o = try { JSONObject(raw) } catch (_: Exception) {
+        fun parseRaw(s: String): JSONObject? = try { JSONObject(s) } catch (_: Exception) {
             // maybe wrapped in quotes
-            try { JSONObject(org.json.JSONObject("{\"x\":$raw}").optString("x")) } catch (_: Exception) { null }
-        } ?: return null
+            try { JSONObject(org.json.JSONObject("{\"x\":$s}").optString("x")) } catch (_: Exception) { null }
+        }
+        var o = parseRaw(raw) ?: return null
+        // Hydration: buttons render client-side; poll for them before re-reading metadata.
+        val eps0 = o.optJSONArray("eps")
+        if (eps0 == null || eps0.length() == 0) {
+            val wv = ensureWebView()
+            if (wv != null) {
+                val deadline = System.currentTimeMillis() + 15_000L
+                while (System.currentTimeMillis() < deadline) {
+                    val cntRaw = eval(wv, "document.querySelectorAll('button[data-episode-number]').length")
+                    val n = cntRaw?.trim()?.trim('"')?.toIntOrNull() ?: 0
+                    if (n > 0) break
+                    delay(200)
+                }
+                val raw2 = eval(wv, js)
+                if (raw2 != null) {
+                    val o2 = parseRaw(raw2)
+                    if (o2 != null) o = o2
+                }
+            }
+        }
         val title = o.optString("t").ifBlank { "Miruro" }
         val desc = o.optString("d")
         val poster = o.optString("p")
