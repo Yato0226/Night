@@ -706,14 +706,15 @@ class ReAnime : MainAPI() {
                     val subStart = embed.indexOf("subtitles:")
                     val subArr = if (subStart >= 0) embed.substring(subStart) else ""
                     val entryRegex = Regex("""\{[^}]*url:"([^"]+)"[^}]*language:"([^"]*)"[^}]*\}""")
+                    val entries = entryRegex.findAll(subArr).map { it.groupValues[1] to it.groupValues[2] }
+                        .filter { it.first.isNotBlank() && it.second.contains("English", ignoreCase = true) }
+                        .toList()
+                    val (srt, other) = entries.partition { it.first.substringBefore('?').endsWith(".srt", ignoreCase = true) }
                     var n = 0
-                    for (m in entryRegex.findAll(subArr)) {
-                        val url = m.groupValues[1]
-                        val lang = m.groupValues[2]
-                        if (url.isBlank()) continue
-                        if (!lang.contains("English", ignoreCase = true)) continue
+                    for ((url, _) in srt + other) {
                         n++
-                        subtitleCallback(newSubtitleFile("English $n", url) { this.headers = mapOf("Referer" to "https://flixcloud.cc/") })
+                        val proxied = Companion.urlFor(Companion.registerProxy(url, "https://flixcloud.cc/"))
+                        subtitleCallback(newSubtitleFile("English $n", proxied) { this.headers = mapOf("Referer" to "https://flixcloud.cc/") })
                     }
                     subsEmitted = true
                 }
