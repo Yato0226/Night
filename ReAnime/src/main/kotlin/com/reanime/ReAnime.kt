@@ -476,6 +476,17 @@ class ReAnime : MainAPI() {
         c.inputStream.use { return it.readBytes().toString(Charsets.UTF_8) }
     }
 
+    // Pure helper: returns the #EXT-X-MEDIA:TYPE=AUDIO line at the given track index
+    // among lines containing URI="...". Falls back to index 0 when out of range.
+    private fun pickAudioMediaLine(masterText: String, trackIndex: Int): String? {
+        val audioLines = masterText.split("\\n".toRegex()).filter { it.contains("#EXT-X-MEDIA:") && it.contains("TYPE=AUDIO") && it.contains("URI=\"") }
+        if (audioLines.isEmpty()) return null
+        val idx = if (trackIndex in audioLines.indices) trackIndex else 0
+        return audioLines[idx]
+    }
+
+    private var chosenAudioLine: String? = null
+
     private fun flattenSubPlaylist(embedHtml: String, apiJson: String, pickAudio: Boolean): String? {
         val masterUrl = decryptChain(embedHtml, apiJson) ?: return null
         val seed = Regex("""obfuscation_seed:"([^"]+)"""").find(embedHtml)?.groupValues?.get(1) ?: return null
@@ -503,26 +514,27 @@ class ReAnime : MainAPI() {
         // find target sub url
         var targetSubUrl: String? = null
         var i = 0
-        while (i < lines.size) {
-            val line = lines[i]
-            if (pickAudio && line.startsWith("#EXT-X-MEDIA:") && line.contains("URI=\"")) {
-                val uri = Regex("""URI="([^"]+)"""").find(line)!!.groupValues[1]
-                val name = Regex("""NAME="([^"]*)"""").find(line)?.groupValues?.get(1) ?: ""
-                val lang = Regex("""LANGUAGE="([^"]*)"""").find(line)?.groupValues?.get(1) ?: ""
-                if (lang.lowercase().startsWith("en") || name.lowercase().contains("english")) {
-                    targetSubUrl = resolve(uri, parent)
-                    break
-                }
+        if (pickAudio) {
+            val defaultIdx = Regex("""default_audio_track:(\d+)""").find(embedHtml)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            val chosen = pickAudioMediaLine(masterText, defaultIdx)
+            chosenAudioLine = chosen
+            if (chosen != null) {
+                val uri = Regex("""URI="([^"]+)"""").find(chosen)!!.groupValues[1]
+                targetSubUrl = resolve(uri, parent)
             }
-            if (!pickAudio && line.startsWith("#EXT-X-STREAM-INF")) {
-                var j = i + 1
-                while (j < lines.size && lines[j].isBlank()) j++
-                if (j < lines.size) {
-                    targetSubUrl = resolve(lines[j].trim(), parent)
-                    break
+        } else {
+            while (i < lines.size) {
+                val line = lines[i]
+                if (line.startsWith("#EXT-X-STREAM-INF")) {
+                    var j = i + 1
+                    while (j < lines.size && lines[j].isBlank()) j++
+                    if (j < lines.size) {
+                        targetSubUrl = resolve(lines[j].trim(), parent)
+                        break
+                    }
                 }
+                i++
             }
-            i++
         }
         val subUrl = targetSubUrl ?: return null
         val subBody = httpGet(subUrl, "https://flixcloud.cc/")
@@ -608,7 +620,9 @@ class ReAnime : MainAPI() {
         val mPath = "/$token/master.m3u8"
         register(vPath, videoText)
         register(aPath, audioText)
-        val masterText = "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"English\",LANGUAGE=\"eng\",DEFAULT=YES,AUTOSELECT=YES,URI=\"$aPath\"\n#EXT-X-STREAM-INF:BANDWIDTH=844000,AUDIO=\"aud\"\n$vPath\n"
+        val chosenName = Regex("""NAME="([^"]*)"""").find(chosenAudioLine ?: "")?.groupValues?.get(1)?.takeIf { it.isNotBlank() } ?: "Native"
+        val chosenLang = Regex("""LANGUAGE="([^"]*)"""").find(chosenAudioLine ?: "")?.groupValues?.get(1)?.takeIf { it.isNotBlank() } ?: "jpn"
+        val masterText = "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"$chosenName\",LANGUAGE=\"$chosenLang\",DEFAULT=YES,AUTOSELECT=YES,URI=\"$aPath\"\n#EXT-X-STREAM-INF:BANDWIDTH=844000,AUDIO=\"aud\"\n$vPath\n"
         register(mPath, masterText)
         val masterUrl = urlFor(mPath)
         callback.invoke(newExtractorLink("ReAnime", "ReAnime", masterUrl, ExtractorLinkType.M3U8) {
