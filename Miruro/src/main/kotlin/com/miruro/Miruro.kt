@@ -258,11 +258,9 @@ class Miruro(val context: Context) : MainAPI() {
         val epNum = Regex("""#ep=(\d+)""").find(data)?.groupValues?.get(1)?.toIntOrNull() ?: 1
         val watchUrl = data.substringBefore("#")
         val path = watchUrl.removePrefix(mainUrl)
-        // Wait for the new document before injecting; evaluateJavascript after loadUrl races navigation.
         val readyJs = """(function(){return document.querySelector('button[data-episode-number="${epNum}"]') ? 'ready' : '';})()"""
         if (navigate(path, readyJs, 30_000L) == null) return false
         val wv = ensureWebView() ?: return false
-        // inject hook
         val hookJs = """(function(){
             if(window.__miruroHooked) return;
             window.__miruroHooked=true;
@@ -278,33 +276,146 @@ class Miruro(val context: Context) : MainAPI() {
             };
         })()"""
         eval(wv, hookJs)
-        // click episode button
         eval(wv, """(function(){var b=document.querySelector('button[data-episode-number="${epNum}"]'); if(b){b.click(); return 'clicked';} return 'no-btn';})()""")
         Log.i("Miruro", "session captured wait")
-        val deadline = System.currentTimeMillis() + 30_000L
-        while (System.currentTimeMillis() < deadline) {
+        val initDeadline = System.currentTimeMillis() + 30_000L
+        var lastSig: String? = null
+        while (System.currentTimeMillis() < initDeadline && lastSig == null) {
             val raw = eval(wv, "window.__miruroSession")
             if (raw != null && raw != "null" && raw != "undefined") {
                 try {
-                    val s = if (raw.startsWith("\"")) org.json.JSONObject("{\"x\":$raw}").optString("x") else raw
-                    val o = JSONObject(s)
-                    val status = o.optString("status")
-                    val source = o.optJSONObject("source")
-                    val streamUrl = source?.optString("url") ?: ""
-                    if (status == "ready" && streamUrl.contains(".m3u8")) {
-                        Log.i("Miruro", "session captured")
-                        callback.invoke(newExtractorLink("Miruro", "Miruro", streamUrl, ExtractorLinkType.M3U8) {
+                    val s2 = if (raw.startsWith("\"")) org.json.JSONObject("{\"x\":$raw}").optString("x") else raw
+                    val o = JSONObject(s2)
+                    if (o.optString("status") == "ready") lastSig = raw
+                } catch (_: Exception) { }
+            }
+            if (lastSig == null) delay(200)
+        }
+        val labelsRaw = eval(wv, "JSON.stringify(Array.from(document.querySelectorAll('[role=listbox] button[role=option]')).map(function(o){return o.innerText.trim()}))")
+        val labels = try {
+            val s2 = if (labelsRaw != null && labelsRaw.startsWith("\"")) org.json.JSONObject("{\"x\":$labelsRaw}").optString("x") else (labelsRaw ?: "")
+            val a = org.json.JSONArray(s2)
+            (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() }
+        } catch (_: Exception) { emptyList() }
+        val emittedUrls = mutableSetOf<String>()
+        var anyEmitted = false
+        for (label in labels) {
+            eval(wv, """(function(){var opts=Array.from(document.querySelectorAll('[role=listbox] button[role=option]')); var o=opts.find(function(x){return x.innerText.trim()=='${label.replace("'", "\\'")}';}); if(o){o.click(); return 'clicked';} return 'no';})()""")
+            val pollDeadline = System.currentTimeMillis() + 10_000L
+            var captured: JSONObject? = null
+            while (System.currentTimeMillis() < pollDeadline) {
+                val raw = eval(wv, "window.__miruroSession")
+                if (raw != null && raw != "null" && raw != "undefined") {
+                    try {
+                        val s2 = if (raw.startsWith("\"")) org.json.JSONObject("{\"x\":$raw}").optString("x") else raw
+                        val o = JSONObject(s2)
+                        if (o.optString("status") == "ready") {
+                            val sig = raw
+                            if (sig != lastSig) { captured = o; lastSig = sig; break }
+                        }
+                    } catch (_: Exception) { }
+                }
+                delay(200)
+            }
+            if (captured == null) { Log.i("Miruro", "no new session for $label (skip)"); continue }
+            val source = captured.optJSONObject("source")
+            val streamUrl = source?.optString("url") ?: ""
+            if (streamUrl.isNotBlank() && streamUrl.contains(".m3u8") && !emittedUrls.contains(streamUrl)) {
+                emittedUrls.add(streamUrl)
+                callback.invoke(newExtractorLink("Miruro", label, streamUrl, ExtractorLinkType.M3U8) {
+                    this.referer = "https://strm.cx/"
+                    this.headers = mapOf("Referer" to "https://strm.cx/", "Origin" to "https://strm.cx")
+                })
+                anyEmitted = true
+                continue
+            }
+            val kind = source?.optString("kind") ?: ""
+            if (kind == "playlist") {
+                val master = source.optString("playlist")
+                val playlistsObj = source.optJSONObject("playlists")
+                if (master.isNotBlank() && playlistsObj != null) {
+                    val uuid = java.util.UUID.randomUUID().toString()
+                    var rewritten = master
+                    var idx = 0
+                    val blobUris = Regex("blob:https://www\\.miruro\\.tv/[0-9a-fA-F-]+").findAll(master).map { it.value }.distinct().toList()
+                    for (blob in blobUris) {
+                        val flat = playlistsObj.optString(blob)
+                        if (flat.isBlank()) continue
+                        val vPath = "/$uuid/variant-$idx.m3u8"
+                        idx++
+                        Companion.register(vPath, flat)
+                        rewritten = rewritten.replace(blob, Companion.urlFor(vPath))
+                    }
+                    val mPath = "/$uuid/master.m3u8"
+                    Companion.register(mPath, rewritten)
+                    val loopUrl = Companion.urlFor(mPath)
+                    if (!emittedUrls.contains(loopUrl)) {
+                        emittedUrls.add(loopUrl)
+                        callback.invoke(newExtractorLink("Miruro", label, loopUrl, ExtractorLinkType.M3U8) {
                             this.referer = "https://strm.cx/"
                             this.headers = mapOf("Referer" to "https://strm.cx/", "Origin" to "https://strm.cx")
                         })
-                        return true
+                        anyEmitted = true
                     }
-                } catch (_: Exception) {
                 }
             }
-            delay(200)
         }
-        Log.i("Miruro", "timeout waiting session")
-        return false
+        Log.i("Miruro", "loadLinks done")
+        return anyEmitted
+    }
+
+    companion object {
+        @Volatile var server: java.net.ServerSocket? = null
+        @Volatile var port: Int = 0
+        private val playlists = java.util.concurrent.ConcurrentHashMap<String, String>()
+        fun startServer(): Int? {
+            try { server?.close() } catch (_: Exception) { }
+            server = null; port = 0; playlists.clear()
+            return try {
+                val s = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+                s.reuseAddress = true; server = s; port = s.localPort
+                val t = Thread {
+                    while (!s.isClosed) {
+                        try {
+                            val c = s.accept()
+                            Thread {
+                                try {
+                                    c.soTimeout = 5000
+                                    val inr = c.getInputStream()
+                                    val buf = ByteArray(4096)
+                                    var n = inr.read(buf)
+                                    val sb = StringBuilder()
+                                    while (n > 0) {
+                                        sb.append(String(buf, 0, n, Charsets.ISO_8859_1))
+                                        if (sb.toString().contains("\r\n\r\n")) break
+                                        n = inr.read(buf)
+                                    }
+                                    val req = sb.toString()
+                                    val path = req.lineSequence().firstOrNull()?.split(" ")?.getOrNull(1) ?: "/"
+                                    val body = playlists[path]
+                                    val out = c.getOutputStream()
+                                    if (body != null) {
+                                        val b = body.toByteArray(Charsets.UTF_8)
+                                        out.write("HTTP/1.1 200 OK\r\n".toByteArray())
+                                        out.write("Content-Type: application/vnd.apple.mpegurl\r\n".toByteArray())
+                                        out.write("Content-Length: ${b.size}\r\n".toByteArray())
+                                        out.write("Connection: close\r\n\r\n".toByteArray())
+                                        out.write(b)
+                                    } else {
+                                        out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                                    }
+                                    out.flush()
+                                } catch (_: Exception) { } finally { try { c.close() } catch (_: Exception) { } }
+                            }.apply { isDaemon = true; start() }
+                        } catch (_: Exception) { }
+                    }
+                }
+                t.isDaemon = true; t.start(); port
+            } catch (e: Exception) {
+                Log.e("Miruro", "loopback server start failed: ${e.message}"); null
+            }
+        }
+        fun register(path: String, text: String) { if (port == 0) startServer(); playlists[path] = text }
+        fun urlFor(path: String): String = "http://127.0.0.1:$port$path"
     }
 }
