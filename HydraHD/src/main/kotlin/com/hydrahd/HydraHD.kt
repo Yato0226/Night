@@ -239,6 +239,11 @@ class HydraHD(val context: Context) : MainAPI() {
         } else {
             "https://www.1src.org/embed/movie/${ids.tmdb}"
         }
+        val hydra1Embed = if (ids.isTv) {
+            "https://ythd.org/embed/${ids.tmdb}/${ids.s}-${ids.e}/"
+        } else {
+            "https://ythd.org/embed/${ids.tmdb}/"
+        }
 
         coroutineScope {
             // WebView chain: Cobalt -> HydraVip -> Alfa sequentially (one WebView at a time),
@@ -308,7 +313,6 @@ class HydraHD(val context: Context) : MainAPI() {
                         isDone = { it.url != null },
                         timeoutMsg = "hydravip timeout no media intercepted",
                         interactive = true,
-                        holderAlpha = 1f,
                         stateTag = "hydravip"
                     )
                     capture.url?.let { url ->
@@ -348,6 +352,37 @@ class HydraHD(val context: Context) : MainAPI() {
                             headers = mapOf(
                                 "Referer" to "https://www.1src.org/",
                                 "Origin" to "https://www.1src.org"
+                            )
+                        })
+                    }
+                }
+                // Hydra1 (ythd.org direct, same stellar/oceanic backend as Alfa), 15s best-effort:
+                // emit only on a real .mpd/.m3u8/.mp4 request, as Alfa above.
+                run {
+                    val capture = MediaCapture()
+                    driveWebView(
+                        hydra1Embed, 15_000L, capture,
+                        onRequest = { u, cap ->
+                            val path = u.substringBefore('?')
+                            if (cap.url == null && (path.endsWith(".mpd") || path.endsWith(".m3u8") || path.endsWith(".mp4"))) {
+                                cap.url = u
+                                Log.i("HydraHD", "hydra1 intercepted ${u.substringBefore('?')}")
+                            }
+                        },
+                        isDone = { it.url != null },
+                        timeoutMsg = "hydra1 timeout"
+                    )
+                    capture.url?.let { url ->
+                        val type = when {
+                            url.substringBefore('?').endsWith(".mpd") -> ExtractorLinkType.DASH
+                            url.substringBefore('?').endsWith(".m3u8") -> ExtractorLinkType.M3U8
+                            else -> ExtractorLinkType.VIDEO
+                        }
+                        emitLink(newExtractorLink("HydraHD (Hydra1)", "Hydra1", url, type) {
+                            referer = "https://ythd.org/"
+                            headers = mapOf(
+                                "Referer" to "https://ythd.org/",
+                                "Origin" to "https://ythd.org"
                             )
                         })
                     }
