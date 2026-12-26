@@ -6,6 +6,8 @@ import com.lagradost.cloudstream3.plugins.Plugin
 @CloudstreamPlugin
 class HydraHDPlugin : Plugin() {
     override fun load(context: android.content.Context) {
-        registerMainAPI(HydraHD())
+        val provider = HydraHD(context)
+        provider.plugin = this
+        registerMainAPI(provider)
     }
 }

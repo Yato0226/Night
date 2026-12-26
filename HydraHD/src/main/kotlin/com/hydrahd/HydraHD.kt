@@ -1,16 +1,22 @@
 package com.hydrahd
 
+import android.content.Context
 import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.network.WebViewResolver
 import com.lagradost.cloudstream3.utils.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
@@ -22,7 +28,8 @@ import java.security.MessageDigest
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 
-class HydraHD : MainAPI() {
+class HydraHD(val context: Context) : MainAPI() {
+    var plugin: HydraHDPlugin? = null
     override var mainUrl = "https://hydrahd.app"
     override var name = "HydraHD"
     override var lang = "en"
@@ -193,75 +200,154 @@ class HydraHD : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val embedUrl = resolveEmbedUrl(data) ?: return false
+        val ids = resolveIds(data) ?: return false
+        if (ids.tmdb.isBlank()) return false
 
-        val embedHtml = runCatching {
-            fetchText(
+        val seen = HashSet<String>()
+        var emitted = false
+        var capturedSuburl: String? = null
+
+        // 1) Cobalt (vidy.st) via WebView — emitted first so auto-switch starts here.
+        val cobaltEmbed = if (ids.isTv) {
+            "https://www.vidy.st/tv/${ids.tmdb}/${ids.s}/${ids.e}?color=DC2626&autoplay=true"
+        } else {
+            "https://www.vidy.st/movie/${ids.tmdb}?color=DC2626&autoplay=true"
+        }
+        resolveViaWebView(cobaltEmbed, Regex(""".*\.(mpd|m3u8)(\?|$).*"""))
+            ?.takeIf { it.contains(".mpd") || it.contains(".m3u8") }
+            ?.let { url ->
+                if (seen.add(url)) {
+                    val type = if (url.contains(".mpd")) ExtractorLinkType.DASH else ExtractorLinkType.M3U8
+                    callback(newExtractorLink("HydraHD (Cobalt)", "Cobalt", url, type) {
+                        referer = "https://www.vidy.st/"
+                        headers = mapOf(
+                            "User-Agent" to UA,
+                            "Referer" to "https://www.vidy.st/",
+                            "Origin" to "https://www.vidy.st"
+                        )
+                    })
+                    emitted = true
+                }
+            }
+
+        // 2) Charlie (vidbolt.pro): plain-HTTP /api/resolve first (HAR-proven shape),
+        //    WebViewResolver on the embed as fallback.
+        val charlieHeaders = mapOf(
+            "User-Agent" to UA,
+            "Referer" to "https://vidbolt.pro/",
+            "Origin" to "https://vidbolt.pro"
+        )
+        val charliePlaylists = mutableListOf<String>()
+        runCatching {
+            withTimeoutOrNull(8_000L) {
+                val resolveUrl = if (ids.isTv) {
+                    "https://vidbolt.pro/api/resolve?type=tv&id=${ids.tmdb}&season=${ids.s}&episode=${ids.e}"
+                } else {
+                    "https://vidbolt.pro/api/resolve?type=movie&id=${ids.tmdb}"
+                }
+                val root = JSONObject(fetchText(resolveUrl, charlieHeaders))
+                val found = mutableListOf<String>()
+                collectM3u8(root, found)
+                charliePlaylists.addAll(found.map { if (it.startsWith("http")) it else "https://vidbolt.pro${if (it.startsWith("/")) it else "/$it"}" }.distinct().take(4))
+            }
+        }
+        if (charliePlaylists.isEmpty()) {
+            val charlieEmbed = if (ids.isTv) {
+                "https://vidbolt.pro/tv/${ids.tmdb}/${ids.s}/${ids.e}?autoPlay=true&nextEpisodeButton=false&episodesButton=false&audio=en"
+            } else {
+                "https://vidbolt.pro/movie/${ids.tmdb}?autoPlay=true&audio=en"
+            }
+            resolveViaWebView(charlieEmbed, Regex(""".*\.m3u8(\?|$).*"""))
+                ?.takeIf { it.contains(".m3u8") }
+                ?.let { charliePlaylists.add(it) }
+        }
+        for (url in charliePlaylists) {
+            if (!seen.add(url)) continue
+            val quality = Regex("""/(\d+p)/""").find(url.substringBefore('?'))?.groupValues?.get(1)
+            val label = if (quality != null) "HydraHD (Charlie $quality)" else "HydraHD (Charlie)"
+            callback(newExtractorLink(label, "Charlie", url, ExtractorLinkType.M3U8) {
+                referer = "https://vidbolt.pro/"
+                headers = charlieHeaders
+            })
+            emitted = true
+        }
+
+        // 3) Whiskey (play.xpass.top) demoted to last fallback. Failures here must
+        //    not abort earlier sources; earlier failures must not abort Whiskey.
+        try {
+            val embedUrl = if (ids.isTv) {
+                "https://play.xpass.top/e/tv/${ids.tmdb}/${ids.s}/${ids.e}?autostart=true"
+            } else {
+                "https://play.xpass.top/e/movie/${ids.tmdb}?autostart=true"
+            }
+            val embedHtml = fetchText(
                 embedUrl,
                 mapOf("User-Agent" to UA, "Referer" to "https://hydrahd.app/")
             )
-        }.getOrNull() ?: return false
-        val dataUrl = Regex("""var dataUrl="([^"]+)"""").find(embedHtml)?.groupValues?.get(1)
-            ?: return false
-        val suburl = Regex("""var suburl="([^"]+)"""").find(embedHtml)?.groupValues?.get(1)
-        val absoluteDataUrl = if (dataUrl.startsWith("http")) dataUrl else "https://play.xpass.top$dataUrl"
+            capturedSuburl = Regex("""var suburl="([^"]+)"""").find(embedHtml)?.groupValues?.get(1)
+            val dataUrl = Regex("""var dataUrl="([^"]+)"""").find(embedHtml)?.groupValues?.get(1)
+                ?: throw IllegalStateException("whiskey embed: no dataUrl")
+            val absoluteDataUrl = if (dataUrl.startsWith("http")) dataUrl else "https://play.xpass.top$dataUrl"
 
-        val blobText = runCatching { fetchText(absoluteDataUrl, xpassRefHeaders) }.getOrNull() ?: return false
-        val plain = runCatching { decryptWhiskeyData(dataUrl, blobText) }.getOrNull() ?: return false
-        val backups = runCatching { JSONArray(plain) }.getOrNull() ?: return false
+            val blobText = fetchText(absoluteDataUrl, xpassRefHeaders)
+            val plain = decryptWhiskeyData(dataUrl, blobText)
+            val backups = JSONArray(plain)
 
-        val entries = (0 until backups.length()).mapNotNull { i ->
-            val o = backups.getJSONObject(i)
-            val name = o.optString("name").trim()
-            val path = o.optString("url").trim()
-            if (name.isBlank() || path.isBlank()) null else name to path
-        }
-        val eligible = entries.filter { (name, _) -> !name.contains("TOK") && !name.contains("TIK") }
-        val selected = (eligible.filter { it.first.startsWith("VIP") } +
-            eligible.filter { !it.first.startsWith("VIP") }).take(6)
+            val entries = (0 until backups.length()).mapNotNull { i ->
+                val o = backups.getJSONObject(i)
+                val name = o.optString("name").trim()
+                val path = o.optString("url").trim()
+                if (name.isBlank() || path.isBlank()) null else name to path
+            }
+            val eligible = entries.filter { (name, _) -> !name.contains("TOK") && !name.contains("TIK") }
+            val selected = (eligible.filter { it.first.startsWith("VIP") } +
+                eligible.filter { !it.first.startsWith("VIP") }).take(6)
 
-        val gate = Semaphore(4)
-        val emitLock = Mutex()
-        val seen = HashSet<String>()
-        var emitted = false
-        coroutineScope {
-            selected.map { (name, path) ->
-                async {
-                    val file = gate.withPermit {
-                        try {
-                            withTimeout(8_000L) {
-                                val playlistUrl = if (path.startsWith("http")) path else "https://play.xpass.top$path"
-                                val json = JSONObject(fetchText(playlistUrl, xpassBothHeaders))
-                                json.optJSONArray("playlist")?.optJSONObject(0)
-                                    ?.optJSONArray("sources")?.optJSONObject(0)
-                                    ?.optString("file")?.trim()?.takeIf { it.isNotBlank() }
+            val gate = Semaphore(4)
+            val emitLock = Mutex()
+            coroutineScope {
+                selected.map { (name, path) ->
+                    async {
+                        val file = gate.withPermit {
+                            try {
+                                withTimeout(8_000L) {
+                                    val playlistUrl = if (path.startsWith("http")) path else "https://play.xpass.top$path"
+                                    val json = JSONObject(fetchText(playlistUrl, xpassBothHeaders))
+                                    json.optJSONArray("playlist")?.optJSONObject(0)
+                                        ?.optJSONArray("sources")?.optJSONObject(0)
+                                        ?.optString("file")?.trim()?.takeIf { it.isNotBlank() }
+                                }
+                            } catch (e: TimeoutCancellationException) {
+                                null
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                null
                             }
-                        } catch (e: TimeoutCancellationException) {
-                            null
-                        } catch (e: kotlinx.coroutines.CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            null
+                        } ?: return@async
+                        emitLock.withLock {
+                            if (!seen.add(file)) return@withLock
+                            callback(newExtractorLink("HydraHD ($name)", name, file, ExtractorLinkType.M3U8) {
+                                referer = "https://play.xpass.top/"
+                                headers = mapOf(
+                                    "Referer" to "https://play.xpass.top/",
+                                    "Origin" to "https://play.xpass.top"
+                                )
+                            })
+                            emitted = true
                         }
-                    } ?: return@async
-                    emitLock.withLock {
-                        if (!seen.add(file)) return@withLock
-                        callback(newExtractorLink("HydraHD ($name)", name, file, ExtractorLinkType.M3U8) {
-                            referer = "https://play.xpass.top/"
-                            headers = mapOf(
-                                "Referer" to "https://play.xpass.top/",
-                                "Origin" to "https://play.xpass.top"
-                            )
-                        })
-                        emitted = true
                     }
-                }
-            }.awaitAll()
+                }.awaitAll()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Whiskey is a fallback only; earlier sources (if any) still count.
         }
 
-        if (!suburl.isNullOrBlank()) {
+        if (!capturedSuburl.isNullOrBlank()) {
             runCatching {
-                val arr = JSONArray(fetchText(suburl, uaHeaders))
+                val arr = JSONArray(fetchText(capturedSuburl, uaHeaders))
                 val seenSubs = HashSet<String>()
                 for (i in 0 until arr.length()) {
                     val entry = arr.getJSONObject(i)
@@ -285,27 +371,61 @@ class HydraHD : MainAPI() {
         return emitted
     }
 
-    private suspend fun resolveEmbedUrl(data: String): String? {
+    private data class Ids(val isTv: Boolean, val tmdb: String, val s: Int, val e: Int)
+
+    private suspend fun resolveIds(data: String): Ids? {
         val parts = data.split("|")
         if (parts.size >= 2 && parts[0] == "movie" && parts[1].isNotBlank()) {
-            return "https://play.xpass.top/e/movie/${parts[1]}?autostart=true"
+            return Ids(false, parts[1], 0, 0)
         }
         if (parts.size >= 4 && parts[0] == "tv") {
-            return "https://play.xpass.top/e/tv/${parts[1]}/${parts[2]}/${parts[3]}?autostart=true"
+            val s = parts[2].toIntOrNull() ?: 1
+            val e = parts[3].toIntOrNull() ?: 1
+            return Ids(true, parts[1], s, e)
         }
         // Episode/movie page URL handed straight to loadLinks: resolve ids from that page.
         if (data.contains("/watchseries/") && data.contains("/season/")) {
             val html = runCatching { fetchText(data) }.getOrNull() ?: return null
             val (tmdb, s, e) = episodeIds(html, data)
             if (tmdb.isBlank()) return null
-            return "https://play.xpass.top/e/tv/$tmdb/$s/$e?autostart=true"
+            return Ids(true, tmdb, s, e)
         }
         if (data.contains("/movie/")) {
             val html = runCatching { fetchText(data) }.getOrNull() ?: return null
             val tmdb = tmdbId(html, movie = true) ?: return null
-            return "https://play.xpass.top/e/movie/$tmdb?autostart=true"
+            return Ids(false, tmdb, 0, 0)
         }
         return null
+    }
+
+    private suspend fun resolveViaWebView(embed: String, intercept: Regex): String? {
+        val childJob = currentCoroutineContext()[Job]
+        return try {
+            withTimeout(18_000L) {
+                val resolver = WebViewResolver(
+                    interceptUrl = intercept,
+                    userAgent = null,
+                    useOkhttp = false,
+                    timeout = 15_000L
+                )
+                val (request, requests) = resolver.resolveUsingWebView(url = embed, referer = mainUrl)
+                (listOfNotNull(request) + requests).map { it.url.toString() }.firstOrNull()
+            }
+        } catch (e: CancellationException) {
+            // Genuine parent cancellation propagates; a per-resolver timeout is a normal miss.
+            if (childJob?.isCancelled == true) throw e
+            null
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun collectM3u8(node: Any?, out: MutableList<String>) {
+        when (node) {
+            is JSONObject -> for (key in node.keys()) collectM3u8(node.opt(key), out)
+            is JSONArray -> for (i in 0 until node.length()) collectM3u8(node.opt(i), out)
+            is String -> if (node.contains(".m3u8")) out.add(node)
+        }
     }
 
     private fun posterOf(doc: Document): String? {
