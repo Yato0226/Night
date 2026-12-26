@@ -40,6 +40,114 @@ class HydraHD(val context: Context) : MainAPI() {
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
 
     companion object {
+        @Volatile private var loopbackServer: java.net.ServerSocket? = null
+        @Volatile private var loopbackPort: Int = 0
+        private val playlists = java.util.concurrent.ConcurrentHashMap<String, String>()
+        private val segmentUpstreams = java.util.concurrent.ConcurrentHashMap<String, String>()
+        private val stripLogged = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+        private const val STELLAR_REFERER = "https://stellarconductornexus.com/"
+        private const val STELLAR_ORIGIN = "https://stellarconductornexus.com"
+        private val STATICP_RE = Regex("""/staticp/([0-9a-f]{32})/[0-9a-f]{32}/[^/]*-([0-9a-f]{1,10})\.jpg""")
+
+        @Synchronized
+        private fun startServer(): Int {
+            if (loopbackServer?.isClosed == false) return loopbackPort
+            val server = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+            loopbackPort = server.localPort
+            loopbackServer = server
+            Thread {
+                while (!server.isClosed) {
+                    val sock = try {
+                        server.accept()
+                    } catch (_: Exception) {
+                        break
+                    }
+                    Thread {
+                        try {
+                            sock.use { s ->
+                                s.soTimeout = 20_000
+                                val reqLine = java.io.BufferedReader(java.io.InputStreamReader(s.getInputStream(), Charsets.UTF_8)).readLine()
+                                    ?: return@use
+                                val path = reqLine.split(' ').getOrNull(1)?.substringBefore('?') ?: return@use
+                                val playlist = playlists[path]
+                                if (playlist != null) {
+                                    val body = playlist.toByteArray(Charsets.UTF_8)
+                                    s.getOutputStream().use { out ->
+                                        out.write("HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
+                                        out.write(body)
+                                        out.flush()
+                                    }
+                                } else {
+                                    val upstream = segmentUpstreams[path]
+                                    val bytes = if (upstream != null) fetchStrippedSegment(upstream, path) else null
+                                    s.getOutputStream().use { out ->
+                                        if (bytes == null) {
+                                            out.write("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
+                                        } else {
+                                            out.write("HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
+                                            out.write(bytes)
+                                            out.flush()
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (_: Exception) {
+                        }
+                    }.apply { isDaemon = true }.start()
+                }
+            }.apply { isDaemon = true }.start()
+            return loopbackPort
+        }
+
+        private fun stellarHeaders(): Map<String, String> = mapOf(
+            "User-Agent" to UA,
+            "Referer" to STELLAR_REFERER,
+            "Origin" to STELLAR_ORIGIN
+        )
+
+        private fun fetchBytes(url: String): ByteArray? {
+            val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 15_000
+            conn.instanceFollowRedirects = true
+            conn.requestMethod = "GET"
+            stellarHeaders().forEach { (k, v) -> conn.setRequestProperty(k, v) }
+            return try {
+                if (conn.responseCode != 200) return null
+                conn.inputStream.use { it.readBytes() }
+            } catch (_: Exception) {
+                null
+            } finally {
+                conn.disconnect()
+            }
+        }
+
+        private fun fetchStrippedSegment(upstream: String, path: String): ByteArray? {
+            val raw = fetchBytes(upstream) ?: return null
+            val m = STATICP_RE.find(upstream) ?: return null
+            val photo = m.groupValues[1].take(7).toInt(16).let { ck -> m.groupValues[2].toInt(16) - ck }
+            if (photo < 0 || photo >= raw.size) return null
+            val ts = raw.copyOfRange(photo, raw.size)
+            val syncOk = ts.isNotEmpty() && ts[0] == 0x47.toByte()
+            if (stripLogged.putIfAbsent(path, true) == null) {
+                Log.i("HydraHD", "alfa seg strip photo=$photo sync_ok=$syncOk")
+            }
+            return ts
+        }
+
+        private fun registerPlaylist(path: String, text: String) {
+            startServer()
+            playlists[path] = text
+        }
+
+        private fun registerSegment(path: String, upstreamUrl: String) {
+            startServer()
+            segmentUpstreams[path] = upstreamUrl
+        }
+
+        private fun urlFor(path: String): String = "http://127.0.0.1:${startServer()}$path"
+
         const val UA =
             "Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
 
@@ -335,29 +443,45 @@ class HydraHD(val context: Context) : MainAPI() {
                         })
                     }
                 }
-                // Alfa chain (1src -> ythd -> stellar -> oceanic), 15s best-effort:
-                // emit only on a real .mpd/.m3u8/.mp4 request; plp/staticp/image URLs never emitted.
-                run {
-                    val capture = MediaCapture()
+                // Alfa chain (1src -> ythd -> stellar -> stream host), 45s passive parent-frame:
+                // capture /plp/<id>?token= master on ANY host (host rotates) and serve stripped TS via loopback.
+                val alfaCapture = MediaCapture()
+                val alfaPlp = run {
                     driveWebView(
-                        alfaEmbed, 15_000L, capture,
+                        alfaEmbed, 45_000L, alfaCapture,
                         onRequest = { u, cap ->
+                            val uri = runCatching { URI(u) }.getOrNull()
                             val path = u.substringBefore('?')
-                            if (cap.url == null && (path.endsWith(".mpd") || path.endsWith(".m3u8") || path.endsWith(".mp4"))) {
-                                cap.url = u
-                                Log.i("HydraHD", "alfa intercepted ${u.substringBefore('?')}")
+                            if (cap.url == null) {
+                                if (uri?.path?.startsWith("/plp/") == true &&
+                                    uri.path.count { it == '/' } == 2 && u.contains("token=")
+                                ) {
+                                    cap.url = u
+                                    Log.i("HydraHD", "alfa intercepted plp ${uri.path}")
+                                } else if (path.endsWith(".mpd") || path.endsWith(".m3u8") || path.endsWith(".mp4")) {
+                                    cap.url = u
+                                    Log.i("HydraHD", "alfa intercepted $path")
+                                }
                             }
                         },
                         isDone = { it.url != null },
-                        timeoutMsg = "alfa timeout"
+                        timeoutMsg = "alfa timeout",
+                        parentFrame = true
                     )
-                    capture.url?.let { url ->
+                    alfaCapture.url
+                }
+                val alfaSucceeded = alfaPlp != null
+                if (alfaPlp != null) {
+                    val loopback = if (alfaPlp.contains("/plp/")) buildAlfaLoopback(alfaPlp, "Alfa") else null
+                    if (loopback != null) {
+                        emitLink(newExtractorLink("HydraHD (Alfa)", "Alfa", loopback, ExtractorLinkType.M3U8))
+                    } else {
                         val type = when {
-                            url.substringBefore('?').endsWith(".mpd") -> ExtractorLinkType.DASH
-                            url.substringBefore('?').endsWith(".m3u8") -> ExtractorLinkType.M3U8
+                            alfaPlp.substringBefore('?').endsWith(".mpd") -> ExtractorLinkType.DASH
+                            alfaPlp.substringBefore('?').endsWith(".m3u8") -> ExtractorLinkType.M3U8
                             else -> ExtractorLinkType.VIDEO
                         }
-                        emitLink(newExtractorLink("HydraHD (Alfa)", "Alfa", url, type) {
+                        emitLink(newExtractorLink("HydraHD (Alfa)", "Alfa", alfaPlp, type) {
                             referer = "https://www.1src.org/"
                             headers = mapOf(
                                 "Referer" to "https://www.1src.org/",
@@ -366,35 +490,52 @@ class HydraHD(val context: Context) : MainAPI() {
                         })
                     }
                 }
-                // Hydra1 (ythd.org direct, same stellar/oceanic backend as Alfa), 15s best-effort:
-                // emit only on a real .mpd/.m3u8/.mp4 request, as Alfa above.
-                run {
+                // Hydra1 (ythd.org direct, same stellar/stream backend as Alfa), 30s passive parent-frame;
+                // skip if Alfa already succeeded or hit a captcha wall (same backend/duplicate stream).
+                if (!alfaSucceeded && !alfaCapture.aborted) {
                     val capture = MediaCapture()
-                    driveWebView(
-                        hydra1Embed, 15_000L, capture,
-                        onRequest = { u, cap ->
-                            val path = u.substringBefore('?')
-                            if (cap.url == null && (path.endsWith(".mpd") || path.endsWith(".m3u8") || path.endsWith(".mp4"))) {
-                                cap.url = u
-                                Log.i("HydraHD", "hydra1 intercepted ${u.substringBefore('?')}")
+                    val hydra1Url = run {
+                        driveWebView(
+                            hydra1Embed, 30_000L, capture,
+                            onRequest = { u, cap ->
+                                val uri = runCatching { URI(u) }.getOrNull()
+                                val path = u.substringBefore('?')
+                                if (cap.url == null) {
+                                    if (uri?.path?.startsWith("/plp/") == true &&
+                                        uri.path.count { it == '/' } == 2 && u.contains("token=")
+                                    ) {
+                                        cap.url = u
+                                        Log.i("HydraHD", "hydra1 intercepted plp ${uri.path}")
+                                    } else if (path.endsWith(".mpd") || path.endsWith(".m3u8") || path.endsWith(".mp4")) {
+                                        cap.url = u
+                                        Log.i("HydraHD", "hydra1 intercepted $path")
+                                    }
+                                }
+                            },
+                            isDone = { it.url != null },
+                            timeoutMsg = "hydra1 timeout",
+                            parentFrame = true
+                        )
+                        capture.url
+                    }
+                    if (hydra1Url != null) {
+                        val loopback = if (hydra1Url.contains("/plp/")) buildAlfaLoopback(hydra1Url, "Hydra1") else null
+                        if (loopback != null) {
+                            emitLink(newExtractorLink("HydraHD (Hydra1)", "Hydra1", loopback, ExtractorLinkType.M3U8))
+                        } else {
+                            val type = when {
+                                hydra1Url.substringBefore('?').endsWith(".mpd") -> ExtractorLinkType.DASH
+                                hydra1Url.substringBefore('?').endsWith(".m3u8") -> ExtractorLinkType.M3U8
+                                else -> ExtractorLinkType.VIDEO
                             }
-                        },
-                        isDone = { it.url != null },
-                        timeoutMsg = "hydra1 timeout"
-                    )
-                    capture.url?.let { url ->
-                        val type = when {
-                            url.substringBefore('?').endsWith(".mpd") -> ExtractorLinkType.DASH
-                            url.substringBefore('?').endsWith(".m3u8") -> ExtractorLinkType.M3U8
-                            else -> ExtractorLinkType.VIDEO
+                            emitLink(newExtractorLink("HydraHD (Hydra1)", "Hydra1", hydra1Url, type) {
+                                referer = "https://ythd.org/"
+                                headers = mapOf(
+                                    "Referer" to "https://ythd.org/",
+                                    "Origin" to "https://ythd.org"
+                                )
+                            })
                         }
-                        emitLink(newExtractorLink("HydraHD (Hydra1)", "Hydra1", url, type) {
-                            referer = "https://ythd.org/"
-                            headers = mapOf(
-                                "Referer" to "https://ythd.org/",
-                                "Origin" to "https://ythd.org"
-                            )
-                        })
                     }
                 }
             }
@@ -657,7 +798,70 @@ class HydraHD(val context: Context) : MainAPI() {
         @Volatile var isMpd: Boolean = false
         @Volatile var mpdUrl: String? = null
         @Volatile var m3u8Url: String? = null
+        @Volatile var aborted: Boolean = false
         var firstM3u8At: Long = 0L
+    }
+
+    private suspend fun buildAlfaLoopback(plpUrl: String, label: String): String? {
+        // Direct plp emission refuted by V_ALFA_HAR.md: segments are JPEG-prepended TS; serve stripped TS via loopback.
+        val token = queryParam(plpUrl, "token") ?: return failAlfa("master")
+        val masterBytes = withContext(Dispatchers.IO) { fetchBytes(plpUrl) }
+        val master = masterBytes?.toString(Charsets.UTF_8)?.takeIf { it.contains("#EXTM3U") }
+            ?: return failAlfa("master")
+        val lines = master.lines().map { it.trim() }
+        val variants = mutableListOf<Pair<Int, String>>()
+        var bw = 0
+        for (line in lines) {
+            if (line.startsWith("#EXT-X-STREAM-INF")) {
+                bw = Regex("""BANDWIDTH=(\d+)""").find(line)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            } else if (line.isNotBlank() && !line.startsWith("#") && bw > 0) {
+                variants.add(bw to line)
+                bw = 0
+            }
+        }
+        val best = variants.maxByOrNull { it.first } ?: return failAlfa("master")
+        val masterUri = URI(plpUrl)
+        val masterBase = "${masterUri.scheme}://${masterUri.authority}"
+        fun absolutize(u: String): String = when {
+            u.startsWith("http") -> u
+            u.startsWith("/") -> masterBase + u
+            else -> "$masterBase/${masterUri.path.substringBeforeLast('/')}/$u"
+        }
+        val variantUrl = let {
+            val a = absolutize(best.second)
+            if (a.contains('?')) a else "$a?token=${URLEncoder.encode(token, "UTF-8")}"
+        }
+        val variantBytes = withContext(Dispatchers.IO) { fetchBytes(variantUrl) }
+        val variant = variantBytes?.toString(Charsets.UTF_8)?.takeIf { it.contains("#EXTM3U") }
+            ?: return failAlfa("variant")
+        val playId = java.lang.Integer.toHexString(java.util.concurrent.ThreadLocalRandom.current().nextInt())
+        var segIdx = 0
+        val rewritten = mutableListOf<String>()
+        for (line in variant.lines()) {
+            val trimmed = line.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) {
+                rewritten.add(line)
+            } else {
+                val u = absolutize(trimmed).let { if (it.contains('?')) it else "$it?token=${URLEncoder.encode(token, "UTF-8")}" }
+                val segPath = "/alfa/$playId/$segIdx"
+                registerSegment(segPath, u)
+                rewritten.add(urlFor(segPath))
+                segIdx++
+            }
+        }
+        if (segIdx == 0) return failAlfa("variant")
+        val variantPath = "/alfa/$playId/variant.m3u8"
+        registerPlaylist(variantPath, rewritten.joinToString("\n"))
+        val out = urlFor(variantPath)
+        Log.i("HydraHD", "alfa plp intercepted host=${masterUri.host} token_len=${token.length} variants=${variants.size}")
+        Log.i("HydraHD", "alfa variant fetched status=200 bytes=${variantBytes.size} segments=$segIdx")
+        Log.i("HydraHD", "alfa emitted $label loopback ${out.substringBefore('?')}")
+        return out
+    }
+
+    private fun failAlfa(stage: String): Nothing? {
+        Log.i("HydraHD", "alfa FAILED stage=$stage")
+        return null
     }
 
     private suspend fun driveWebView(
@@ -669,7 +873,8 @@ class HydraHD(val context: Context) : MainAPI() {
         timeoutMsg: String,
         interactive: Boolean = false,
         holderAlpha: Float = 0f,
-        stateTag: String? = null
+        stateTag: String? = null,
+        parentFrame: Boolean = false
     ): String? {
         val nudgeJs =
             "(()=>{const pb=document.querySelector('button.player__btn');if(pb){pb.click();return 'clicked:Play';}const btns=[...document.querySelectorAll('button,[role=button],[class*=play],[class*=check],[class*=verify],a')];const t=btns.find(e=>{const s=(e.innerText||e.textContent||'');return /quick check|verify|play|watch|click to/i.test(s)&&e.getClientRects().length;});if(t){t.click();return 'clicked:'+(t.innerText||t.textContent||'').slice(0,40);}const v=document.querySelector('video');if(!v)return 'novideo';v.muted=true;try{const p=v.play();if(p&&p.catch)p.catch(()=>{});}catch(e){}return 'paused:'+v.paused;})()"
@@ -693,6 +898,10 @@ class HydraHD(val context: Context) : MainAPI() {
                             request: android.webkit.WebResourceRequest?
                         ): android.webkit.WebResourceResponse? {
                             val u = request?.url?.toString() ?: return null
+                            if (u.contains("vs_captcha") && u.contains("action=create")) {
+                                capture.aborted = true
+                                Log.i("HydraHD", "captcha wall, abandoning attempt")
+                            }
                             runCatching { onRequest(u, capture) }
                             return null
                         }
@@ -717,7 +926,12 @@ class HydraHD(val context: Context) : MainAPI() {
                             Log.i("HydraHD", "webview holder attach failed: ${e.message}")
                         }
                     }
-                    created.loadUrl(embed)
+                    if (parentFrame) {
+                        val frameHtml = "<html><head></head><body style=\"margin:0;padding:0\"><iframe src=\"${embed.replace("&", "&amp;")}\" style=\"border:0;width:100%;height:100vh\" allowfullscreen></iframe></body></html>"
+                        created.loadDataWithBaseURL("https://hydrahd.app/", frameHtml, "text/html", "UTF-8", null)
+                    } else {
+                        created.loadUrl(embed)
+                    }
                     webView = created
                     created
                 } catch (e: Throwable) {
@@ -732,9 +946,10 @@ class HydraHD(val context: Context) : MainAPI() {
             var clicked = false
             var clickedLogged = false
             while (System.currentTimeMillis() < deadline) {
+                if (capture.aborted) return null
                 if (isDone(capture)) return capture.url
                 val now = System.currentTimeMillis()
-                if (now - lastNudge >= 3_000L) {
+                if (!parentFrame && now - lastNudge >= 3_000L) {
                     lastNudge = now
                     val state = eval(wv, nudgeJs)?.trim()?.removeSurrounding("\"")
                     if (state != null && state.startsWith("clicked:") && !clickedLogged) {
