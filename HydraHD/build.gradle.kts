@@ -1,6 +1,6 @@
-version = 7
+version = 8
 cloudstream {
-    description = "HydraHD - Stream Movies & TV v7"
+    description = "HydraHD - Stream Movies & TV v8"
     authors = listOf("Yato0226")
     status = 1
     tvTypes = listOf("Movie", "TvSeries")

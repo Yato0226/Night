@@ -249,37 +249,47 @@ class HydraHD(val context: Context) : MainAPI() {
             // WebView chain: Cobalt -> HydraVip -> Alfa sequentially (one WebView at a time),
             // emitting each success as found. Runs parallel with Whiskey/Charlie/Apex.
             val webChain = async {
-                // Cobalt (vidy.st), 45s window, prefer .mpd over .m3u8.
+                // Cobalt (vidy.st), 45s window: keep both DASH and HLS as separate selectable rows.
                 run {
                     val capture = MediaCapture()
                     driveWebView(
                         cobaltEmbed, 45_000L, capture,
                         onRequest = { u, cap ->
-                            if (u.contains(".mpd") || u.contains(".m3u8")) {
-                                val cur = cap.url
-                                if (cur == null || (cur.contains(".m3u8") && u.contains(".mpd"))) {
-                                    if (cap.firstM3u8At == 0L && u.contains(".m3u8")) cap.firstM3u8At = System.currentTimeMillis()
-                                    cap.url = u
-                                    Log.i("HydraHD", "cobalt intercepted ${u.substringBefore('?')}")
+                            val path = u.substringBefore('?')
+                            when {
+                                path.endsWith(".mpd") && cap.mpdUrl == null -> {
+                                    cap.mpdUrl = u
+                                    Log.i("HydraHD", "cobalt intercepted mpd $path")
+                                }
+                                path.endsWith(".m3u8") && cap.m3u8Url == null -> {
+                                    cap.m3u8Url = u
+                                    if (cap.firstM3u8At == 0L) cap.firstM3u8At = System.currentTimeMillis()
+                                    Log.i("HydraHD", "cobalt intercepted $path")
                                 }
                             }
                         },
                         isDone = { cap ->
-                            val u = cap.url
-                            u != null && (u.contains(".mpd") ||
-                                (cap.firstM3u8At != 0L && System.currentTimeMillis() - cap.firstM3u8At >= 3_000L))
+                            cap.mpdUrl != null ||
+                                (cap.m3u8Url != null && cap.firstM3u8At != 0L &&
+                                    System.currentTimeMillis() - cap.firstM3u8At >= 6_000L)
                         },
                         timeoutMsg = "cobalt timeout no media intercepted"
                     )
-                    capture.url?.takeIf { it.contains(".mpd") || it.contains(".m3u8") }?.let { url ->
-                        val type = if (url.contains(".mpd")) ExtractorLinkType.DASH else ExtractorLinkType.M3U8
-                        emitLink(newExtractorLink("HydraHD (Cobalt)", "Cobalt", url, type) {
+                    val cobaltHeaders = mapOf(
+                        "User-Agent" to UA,
+                        "Referer" to "https://www.vidy.st/",
+                        "Origin" to "https://www.vidy.st"
+                    )
+                    capture.mpdUrl?.let { url ->
+                        emitLink(newExtractorLink("HydraHD (Cobalt)", "Cobalt", url, ExtractorLinkType.DASH) {
                             referer = "https://www.vidy.st/"
-                            headers = mapOf(
-                                "User-Agent" to UA,
-                                "Referer" to "https://www.vidy.st/",
-                                "Origin" to "https://www.vidy.st"
-                            )
+                            headers = cobaltHeaders
+                        })
+                    }
+                    capture.m3u8Url?.let { url ->
+                        emitLink(newExtractorLink("HydraHD (Cobalt HLS)", "Cobalt HLS", url, ExtractorLinkType.M3U8) {
+                            referer = "https://www.vidy.st/"
+                            headers = cobaltHeaders
                         })
                     }
                 }
@@ -645,6 +655,8 @@ class HydraHD(val context: Context) : MainAPI() {
     private class MediaCapture {
         @Volatile var url: String? = null
         @Volatile var isMpd: Boolean = false
+        @Volatile var mpdUrl: String? = null
+        @Volatile var m3u8Url: String? = null
         var firstM3u8At: Long = 0L
     }
 
