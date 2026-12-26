@@ -278,7 +278,7 @@ class HydraHD(val context: Context) : MainAPI() {
                         })
                     }
                 }
-                // HydraVip (embed.streamflix.one), 45s interactive: capture first /v/ token URL (mint-gate removed in v5 — v4 saw no /mint/start).
+                // HydraVip (embed.streamflix.one), 45s visible+interactive: capture .mpd on any host (second passive backend) or /v/ token URL.
                 run {
                     val capture = MediaCapture()
                     var mintLogged = false
@@ -292,20 +292,32 @@ class HydraHD(val context: Context) : MainAPI() {
                                 }
                             } else if (cap.url == null) {
                                 val uri = runCatching { URI(u) }.getOrNull()
-                                if (uri?.host == "embed.streamflix.one" && uri.path?.startsWith("/v/") == true) {
-                                    cap.url = u
-                                    Log.i("HydraHD", "hydravip intercepted host=embed.streamflix.one path=/v/${u.substringAfter("/v/").take(8)}…")
+                                when {
+                                    uri?.path?.substringBefore('?')?.endsWith(".mpd") == true -> {
+                                        cap.url = u
+                                        cap.isMpd = true
+                                        Log.i("HydraHD", "hydravip intercepted mpd host=${uri.host}")
+                                    }
+                                    uri?.host == "embed.streamflix.one" && uri.path?.startsWith("/v/") == true -> {
+                                        cap.url = u
+                                        Log.i("HydraHD", "hydravip intercepted host=embed.streamflix.one path=/v/${u.substringAfter("/v/").take(8)}…")
+                                    }
                                 }
                             }
                         },
                         isDone = { it.url != null },
                         timeoutMsg = "hydravip timeout no media intercepted",
                         interactive = true,
+                        holderAlpha = 1f,
                         stateTag = "hydravip"
                     )
                     capture.url?.let { url ->
-                        emitLink(newExtractorLink("HydraHD (HydraVip)", "HydraVip", url, ExtractorLinkType.M3U8) {
-                            referer = "https://embed.streamflix.one/"
+                        val type = if (capture.isMpd) ExtractorLinkType.DASH else ExtractorLinkType.M3U8
+                        emitLink(newExtractorLink("HydraHD (HydraVip)", "HydraVip", url, type) {
+                            headers = mapOf(
+                                "Origin" to "https://embed.streamflix.one",
+                                "User-Agent" to UA
+                            )
                         })
                     }
                 }
@@ -597,6 +609,7 @@ class HydraHD(val context: Context) : MainAPI() {
 
     private class MediaCapture {
         @Volatile var url: String? = null
+        @Volatile var isMpd: Boolean = false
         var firstM3u8At: Long = 0L
     }
 
@@ -608,10 +621,11 @@ class HydraHD(val context: Context) : MainAPI() {
         isDone: (MediaCapture) -> Boolean,
         timeoutMsg: String,
         interactive: Boolean = false,
+        holderAlpha: Float = 0f,
         stateTag: String? = null
     ): String? {
         val nudgeJs =
-            "(()=>{const btns=[...document.querySelectorAll('button,[role=button],[class*=play],[class*=check],[class*=verify],a')];const t=btns.find(e=>{const s=(e.innerText||e.textContent||'');return /quick check|verify|play|watch|click to/i.test(s)&&e.getClientRects().length;});if(t){t.click();return 'clicked:'+(t.innerText||t.textContent||'').slice(0,40);}const v=document.querySelector('video');if(!v)return 'novideo';v.muted=true;try{const p=v.play();if(p&&p.catch)p.catch(()=>{});}catch(e){}return 'paused:'+v.paused;})()"
+            "(()=>{const pb=document.querySelector('button.player__btn');if(pb){pb.click();return 'clicked:Play';}const btns=[...document.querySelectorAll('button,[role=button],[class*=play],[class*=check],[class*=verify],a')];const t=btns.find(e=>{const s=(e.innerText||e.textContent||'');return /quick check|verify|play|watch|click to/i.test(s)&&e.getClientRects().length;});if(t){t.click();return 'clicked:'+(t.innerText||t.textContent||'').slice(0,40);}const v=document.querySelector('video');if(!v)return 'novideo';v.muted=true;try{const p=v.play();if(p&&p.catch)p.catch(()=>{});}catch(e){}return 'paused:'+v.paused;})()"
         val clickJs =
             "document.querySelector('video')?.dispatchEvent(new MouseEvent('click',{bubbles:true}))"
         var wv: android.webkit.WebView? = null
@@ -644,7 +658,7 @@ class HydraHD(val context: Context) : MainAPI() {
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT
                             )
-                            holder.alpha = 0f
+                            holder.alpha = holderAlpha
                             holder.isClickable = interactive
                             holder.isFocusable = interactive
                             created.isClickable = interactive
@@ -675,7 +689,7 @@ class HydraHD(val context: Context) : MainAPI() {
                 val now = System.currentTimeMillis()
                 if (now - lastNudge >= 3_000L) {
                     lastNudge = now
-                    val state = eval(wv, nudgeJs)
+                    val state = eval(wv, nudgeJs)?.trim()?.removeSurrounding("\"")
                     if (state != null && state.startsWith("clicked:") && !clickedLogged) {
                         clickedLogged = true
                         Log.i("HydraHD", "webview nudge $state")
