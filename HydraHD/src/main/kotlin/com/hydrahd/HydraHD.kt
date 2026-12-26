@@ -538,6 +538,72 @@ class HydraHD(val context: Context) : MainAPI() {
                         }
                     }
                 }
+                // Hotel (PrimeSrc) scrape-all: Filemoon-first, one source row per server, bounded 75s / 2 successes.
+                run {
+                    val listUrl = if (ids.isTv) {
+                        "https://primesrc.me/api/v1/s?tmdb=${ids.tmdb}&season=${ids.s}&episode=${ids.e}&type=tv"
+                    } else {
+                        "https://primesrc.me/api/v1/s?tmdb=${ids.tmdb}&type=movie"
+                    }
+                    val servers = runCatching {
+                        val arr = JSONObject(fetchText(listUrl)).optJSONArray("servers") ?: JSONArray()
+                        (0 until arr.length()).mapNotNull { i ->
+                            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                            val name = o.optString("name").trim()
+                            val key = o.optString("key").trim()
+                            if (name.isBlank() || key.isBlank()) null else name to key
+                        }
+                    }.getOrDefault(emptyList())
+                    if (servers.isEmpty()) {
+                        Log.i("HydraHD", "hotel servers fetch failed")
+                    } else {
+                        val seenNames = HashSet<String>()
+                        val ordered = (servers.filter { it.first.contains("Filemoon", ignoreCase = true) } +
+                            servers.filter { !it.first.contains("Filemoon", ignoreCase = true) })
+                            .filter { seenNames.add(it.first) }
+                            .take(8)
+                        val primesrcBase = if (ids.isTv) {
+                            "https://primesrc.me/embed/tv?tmdb=${ids.tmdb}&season=${ids.s}&episode=${ids.e}"
+                        } else {
+                            "https://primesrc.me/embed/movie?tmdb=${ids.tmdb}"
+                        }
+                        val hotelDeadline = System.currentTimeMillis() + 75_000L
+                        var successes = 0
+                        for ((name, key) in ordered) {
+                            if (successes >= 2 || System.currentTimeMillis() > hotelDeadline) break
+                            val capture = MediaCapture()
+                            driveWebView(
+                                primesrcBase, 15_000L, capture,
+                                onRequest = { u, cap ->
+                                    val uri = runCatching { URI(u) }.getOrNull()
+                                    val path = u.substringBefore('?')
+                                    if (cap.url == null && uri?.host != "primesrc.me" &&
+                                        (path.endsWith(".mpd") || path.endsWith(".m3u8") || path.endsWith(".mp4"))) {
+                                        cap.url = u
+                                        Log.i("HydraHD", "hotel $name intercepted host=${uri?.host}")
+                                    }
+                                },
+                                isDone = { it.url != null },
+                                timeoutMsg = "hotel $name timeout no media intercepted",
+                                stateTag = "hotel",
+                                afterLoadJs = "location.href='/spiderman?l=$key';'nav'"
+                            )
+                            val url = capture.url ?: continue
+                            val h = capture.capturedHeaders
+                            val type = when {
+                                url.substringBefore('?').endsWith(".mpd") -> ExtractorLinkType.DASH
+                                url.substringBefore('?').endsWith(".mp4") -> ExtractorLinkType.VIDEO
+                                else -> ExtractorLinkType.M3U8
+                            }
+                            val ref = h["Referer"] ?: "https://primesrc.me/"
+                            emitLink(newExtractorLink("HydraHD (Hotel $name)", "Hotel $name", url, type) {
+                                referer = ref
+                                headers = h.ifEmpty { mapOf("Referer" to "https://primesrc.me/") }
+                            })
+                            successes++
+                        }
+                    }
+                }
             }
             val charlieDeferred = async { resolveCharlie(ids, charlieHeaders) }
             val apexDeferred = async { resolveApex(ids) }
@@ -799,6 +865,8 @@ class HydraHD(val context: Context) : MainAPI() {
         @Volatile var mpdUrl: String? = null
         @Volatile var m3u8Url: String? = null
         @Volatile var aborted: Boolean = false
+        @Volatile var headers: Map<String, String> = emptyMap()
+        @Volatile var capturedHeaders: Map<String, String> = emptyMap()
         var firstM3u8At: Long = 0L
     }
 
@@ -874,7 +942,8 @@ class HydraHD(val context: Context) : MainAPI() {
         interactive: Boolean = false,
         holderAlpha: Float = 0f,
         stateTag: String? = null,
-        parentFrame: Boolean = false
+        parentFrame: Boolean = false,
+        afterLoadJs: String? = null
     ): String? {
         val nudgeJs =
             "(()=>{const pb=document.querySelector('button.player__btn');if(pb){pb.click();return 'clicked:Play';}const btns=[...document.querySelectorAll('button,[role=button],[class*=play],[class*=check],[class*=verify],a')];const t=btns.find(e=>{const s=(e.innerText||e.textContent||'');return /quick check|verify|play|watch|click to/i.test(s)&&e.getClientRects().length;});if(t){t.click();return 'clicked:'+(t.innerText||t.textContent||'').slice(0,40);}const v=document.querySelector('video');if(!v)return 'novideo';v.muted=true;try{const p=v.play();if(p&&p.catch)p.catch(()=>{});}catch(e){}return 'paused:'+v.paused;})()"
@@ -902,7 +971,19 @@ class HydraHD(val context: Context) : MainAPI() {
                                 capture.aborted = true
                                 Log.i("HydraHD", "captcha wall, abandoning attempt")
                             }
+                            val h: Map<String, String> = (request?.requestHeaders ?: emptyMap<String, String>())
+                                .mapNotNull { (k, v) ->
+                                    val ck = when (k.lowercase()) {
+                                        "referer" -> "Referer"
+                                        "origin" -> "Origin"
+                                        "user-agent" -> "User-Agent"
+                                        else -> null
+                                    }
+                                    ck?.let { it to v }
+                                }.toMap()
+                            val prevUrl = capture.url
                             runCatching { onRequest(u, capture) }
+                            if (prevUrl == null && capture.url != null) capture.capturedHeaders = h
                             return null
                         }
                     }
@@ -945,10 +1026,16 @@ class HydraHD(val context: Context) : MainAPI() {
             var lastStateLog = 0L
             var clicked = false
             var clickedLogged = false
+            var afterLoadDone = false
+            val startMs = System.currentTimeMillis()
             while (System.currentTimeMillis() < deadline) {
                 if (capture.aborted) return null
                 if (isDone(capture)) return capture.url
                 val now = System.currentTimeMillis()
+                if (afterLoadJs != null && !afterLoadDone && now - startMs >= 2_000L) {
+                    afterLoadDone = true
+                    eval(wv, afterLoadJs)
+                }
                 if (!parentFrame && now - lastNudge >= 3_000L) {
                     lastNudge = now
                     val state = eval(wv, nudgeJs)?.trim()?.removeSurrounding("\"")
