@@ -278,16 +278,19 @@ class HydraHD(val context: Context) : MainAPI() {
                         })
                     }
                 }
-                // HydraVip (embed.streamflix.one), 30s: capture first /v/ token URL after /mint/start.
+                // HydraVip (embed.streamflix.one), 45s interactive: capture first /v/ token URL (mint-gate removed in v5 — v4 saw no /mint/start).
                 run {
                     val capture = MediaCapture()
-                    var mintSeen = false
+                    var mintLogged = false
                     driveWebView(
-                        hydraVipEmbed, 30_000L, capture,
+                        hydraVipEmbed, 45_000L, capture,
                         onRequest = { u, cap ->
                             if (u.contains("/mint/start")) {
-                                mintSeen = true
-                            } else if (mintSeen && cap.url == null) {
+                                if (!mintLogged) {
+                                    mintLogged = true
+                                    Log.i("HydraHD", "hydravip mint/start seen")
+                                }
+                            } else if (cap.url == null) {
                                 val uri = runCatching { URI(u) }.getOrNull()
                                 if (uri?.host == "embed.streamflix.one" && uri.path?.startsWith("/v/") == true) {
                                     cap.url = u
@@ -296,7 +299,9 @@ class HydraHD(val context: Context) : MainAPI() {
                             }
                         },
                         isDone = { it.url != null },
-                        timeoutMsg = "hydravip timeout no media intercepted"
+                        timeoutMsg = "hydravip timeout no media intercepted",
+                        interactive = true,
+                        stateTag = "hydravip"
                     )
                     capture.url?.let { url ->
                         emitLink(newExtractorLink("HydraHD (HydraVip)", "HydraVip", url, ExtractorLinkType.M3U8) {
@@ -304,12 +309,12 @@ class HydraHD(val context: Context) : MainAPI() {
                         })
                     }
                 }
-                // Alfa chain (1src -> ythd -> stellar -> oceanic), 30s best-effort:
+                // Alfa chain (1src -> ythd -> stellar -> oceanic), 15s best-effort:
                 // emit only on a real .mpd/.m3u8/.mp4 request; plp/staticp/image URLs never emitted.
                 run {
                     val capture = MediaCapture()
                     driveWebView(
-                        alfaEmbed, 30_000L, capture,
+                        alfaEmbed, 15_000L, capture,
                         onRequest = { u, cap ->
                             val path = u.substringBefore('?')
                             if (cap.url == null && (path.endsWith(".mpd") || path.endsWith(".m3u8") || path.endsWith(".mp4"))) {
@@ -601,10 +606,12 @@ class HydraHD(val context: Context) : MainAPI() {
         capture: MediaCapture,
         onRequest: (String, MediaCapture) -> Unit,
         isDone: (MediaCapture) -> Boolean,
-        timeoutMsg: String
+        timeoutMsg: String,
+        interactive: Boolean = false,
+        stateTag: String? = null
     ): String? {
         val nudgeJs =
-            "(()=>{const v=document.querySelector('video');if(!v)return 'novideo';v.muted=true;try{const p=v.play();if(p&&p.catch)p.catch(()=>{});}catch(e){}return 'paused:'+v.paused;})()"
+            "(()=>{const btns=[...document.querySelectorAll('button,[role=button],[class*=play],[class*=check],[class*=verify],a')];const t=btns.find(e=>{const s=(e.innerText||e.textContent||'');return /quick check|verify|play|watch|click to/i.test(s)&&e.getClientRects().length;});if(t){t.click();return 'clicked:'+(t.innerText||t.textContent||'').slice(0,40);}const v=document.querySelector('video');if(!v)return 'novideo';v.muted=true;try{const p=v.play();if(p&&p.catch)p.catch(()=>{});}catch(e){}return 'paused:'+v.paused;})()"
         val clickJs =
             "document.querySelector('video')?.dispatchEvent(new MouseEvent('click',{bubbles:true}))"
         var wv: android.webkit.WebView? = null
@@ -638,10 +645,10 @@ class HydraHD(val context: Context) : MainAPI() {
                                 ViewGroup.LayoutParams.MATCH_PARENT
                             )
                             holder.alpha = 0f
-                            holder.isClickable = false
-                            holder.isFocusable = false
-                            created.isClickable = false
-                            created.isFocusable = false
+                            holder.isClickable = interactive
+                            holder.isFocusable = interactive
+                            created.isClickable = interactive
+                            created.isFocusable = interactive
                             holder.addView(created, lp)
                             webHolder = holder
                             act.addContentView(holder, lp)
@@ -660,17 +667,28 @@ class HydraHD(val context: Context) : MainAPI() {
 
             val deadline = System.currentTimeMillis() + windowMs
             var lastNudge = 0L
+            var lastStateLog = 0L
             var clicked = false
+            var clickedLogged = false
             while (System.currentTimeMillis() < deadline) {
                 if (isDone(capture)) return capture.url
                 val now = System.currentTimeMillis()
                 if (now - lastNudge >= 3_000L) {
                     lastNudge = now
                     val state = eval(wv, nudgeJs)
+                    if (state != null && state.startsWith("clicked:") && !clickedLogged) {
+                        clickedLogged = true
+                        Log.i("HydraHD", "webview nudge $state")
+                    }
                     if (!clicked && state != null && state.contains("paused:true")) {
                         clicked = true
                         eval(wv, clickJs)
                     }
+                }
+                if (stateTag != null && now - lastStateLog >= 10_000L) {
+                    lastStateLog = now
+                    val state = eval(wv, "document.title+' | '+((document.body&&document.body.innerText)||'').slice(0,120)")
+                    Log.i("HydraHD", timeoutMsg.substringBefore(" ") + " state: $state")
                 }
                 delay(400)
             }
